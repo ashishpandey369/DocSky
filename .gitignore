@@ -12,16 +12,36 @@
 .swiftpm/
 migrate_working_dir/
 
+# Environment & Secrets / API Keys
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+*.secret
+*service-account*.json
+*firebase-adminsdk*.json
+credentials*.json
+
+# Firebase & Google API Configuration (contains project API keys / client IDs)
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+macos/Runner/GoogleService-Info.plist
+lib/firebase_options.dart
+firebase.json
+
+# Android Signing & Local Config
+android/key.properties
+android/local.properties
+**/*.keystore
+**/*.jks
+
 # IntelliJ related
 *.iml
 *.ipr
 *.iws
 .idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
 
 # Flutter/Dart/Pub related
 **/doc/api/
