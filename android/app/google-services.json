@@ -1,0 +1,38 @@
+{
+  "project_info": {
+    "project_number": "817576448261",
+    "project_id": "aicte-docvault",
+    "storage_bucket": "aicte-docvault.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:817576448261:android:3b5ff7b2ab7bf76a96e76c",
+        "android_client_info": {
+          "package_name": "com.aicte.docvault"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "817576448261-eqm4obvtcg76sdo2spdsk7je3jr9sgni.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aicte.docvault",
+            "certificate_hash": "ad8df51196630a701c422560120ab8c0b79ea554"
+          }
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD1-z-TaxYGoWfLgbWcqkXaSiD__SpB5jk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
