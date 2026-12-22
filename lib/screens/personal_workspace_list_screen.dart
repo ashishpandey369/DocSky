@@ -26,7 +26,6 @@ class _PersonalWorkspaceListScreenState extends State<PersonalWorkspaceListScree
   List<PersonalWorkspace> _workspaces = [];
   bool _loading = true;
   bool _initializing = true;
-  bool _creating = false;
 
   @override
   void initState() {
@@ -77,13 +76,13 @@ class _PersonalWorkspaceListScreenState extends State<PersonalWorkspaceListScree
   }
 
   Future<void> _createWorkspace() async {
-    final result = await Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => CreatePersonalWorkspaceScreen(user: widget.user),
       ),
     );
-    if (result == true && mounted) {
+    if (mounted) {
       await _loadWorkspaces();
     }
   }
@@ -288,7 +287,10 @@ class _PersonalWorkspaceListScreenState extends State<PersonalWorkspaceListScree
     try {
       final link = await DriveService.getShareableLink(workspace.driveFolderId);
       if (mounted) {
-        Share.share('Check out my workspace "${workspace.name}" on DocVault: $link');
+        await SharePlus.instance.share(ShareParams(
+          text: 'Check out my workspace "${workspace.name}" on DocSky: $link',
+          subject: 'DocSky: ${workspace.name}',
+        ));
       }
     } catch (e) {
       if (mounted) {
@@ -388,6 +390,27 @@ class _PersonalWorkspaceListScreenState extends State<PersonalWorkspaceListScree
     return Dismissible(
       key: Key(workspace.id),
       direction: DismissDirection.endToStart,
+      confirmDismiss: (_) async {
+        return await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('Remove Workspace?'),
+                content: Text(
+                    'Remove "${workspace.name}" from your workspace list? (Files remain in Google Drive.)'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Remove'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+      },
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.symmetric(horizontal: 16),

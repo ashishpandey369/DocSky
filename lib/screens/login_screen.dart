@@ -218,7 +218,7 @@ class _LoginScreenState extends State<LoginScreen>
         builder: (_) => AlertDialog(
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Exit DocVault?'),
+          title: const Text('Exit DocSky?'),
           content: const Text('Are you sure you want to exit the app?'),
           actions: [
             TextButton(
@@ -370,7 +370,7 @@ class _LoginScreenState extends State<LoginScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'DocVault',
+                'DocSky',
                 style: TextStyle(
                   fontSize: 38,
                   fontWeight: FontWeight.w800,

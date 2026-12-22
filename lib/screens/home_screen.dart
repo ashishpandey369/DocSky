@@ -196,8 +196,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (confirm == true && mounted) {
+      final navigator = Navigator.of(context);
       await AuthService.signOut(widget.user.mode);
-      Navigator.of(context).pushReplacement(
+      if (!mounted) return;
+      navigator.pushReplacement(
           MaterialPageRoute(builder: (_) => const LoginScreen()));
     }
   }
@@ -288,7 +290,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(width: 10),
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(widget.user.workspaceName ?? 'DocVault',
+          Text(widget.user.workspaceName ?? 'DocSky',
               style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -366,7 +368,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           fontWeight: FontWeight.w500),
                     ),
                     value: dark,
-                    activeColor: AppColors.blue,
+                    activeThumbColor: AppColors.blue,
                     onChanged: (val) async {
                       themeNotifier.value =
                           val ? ThemeMode.dark : ThemeMode.light;

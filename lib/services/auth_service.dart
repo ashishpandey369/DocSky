@@ -5,12 +5,11 @@ import '../models/models.dart';
 import 'drive_service.dart';
 
 class AuthService {
-  // Old 6.x API - use constructor with scopes
   static final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: <String>[
       'email',
       'profile',
-      'https://www.googleapis.com/auth/drive.file',
+      'https://www.googleapis.com/auth/drive',
     ],
   );
 
@@ -43,7 +42,7 @@ class AuthService {
       );
       await _saveUser(user);
       return user;
-    } catch (e) {
+    } catch (_) {
       return null;
     }
   }
@@ -51,21 +50,21 @@ class AuthService {
   // ── Silent sign-in for a specific email ────────────────────────────────────
   static Future<bool> signInSilentlyForEmail(String email) async {
     try {
+      final target = email.toLowerCase();
+      final existing = _currentAccount ?? _googleSignIn.currentUser;
+      if (existing != null && existing.email.toLowerCase() == target) {
+        _currentAccount = existing;
+        return true;
+      }
+
       final account = await _googleSignIn.signInSilently();
-      if (account != null && account.email == email) {
+      if (account != null && account.email.toLowerCase() == target) {
         _currentAccount = account;
         return true;
       }
 
-      await _googleSignIn.signOut();
-      final retry = await _googleSignIn.signInSilently();
-      if (retry != null && retry.email == email) {
-        _currentAccount = retry;
-        return true;
-      }
-
       return false;
-    } catch (e) {
+    } catch (_) {
       return false;
     }
   }
@@ -88,24 +87,25 @@ class AuthService {
       );
       await _saveUser(user);
       return user;
-    } catch (e) {
+    } catch (_) {
       return null;
     }
   }
 
-// ── Get authenticated HTTP client for Drive API ─────────────────────────────
+  // ── Get authenticated HTTP client for Drive API ─────────────────────────────
   static Future<dynamic> authenticatedClient() async {
+    _currentAccount ??= _googleSignIn.currentUser;
+
     if (_currentAccount == null) {
-      _currentAccount = _googleSignIn.currentUser;
+      final silent = await _googleSignIn.signInSilently();
+      _currentAccount = silent;
     }
 
     if (_currentAccount == null) {
       throw Exception('No Google account signed in');
     }
 
-    // Use extension method from extension_google_sign_in_as_googleapis_auth
-    final client = await _googleSignIn.authenticatedClient();
-    return client;
+    return await _googleSignIn.authenticatedClient();
   }
 
   // ── Get saved user from SharedPreferences ─────────────────────────────────

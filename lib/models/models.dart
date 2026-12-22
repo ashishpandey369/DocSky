@@ -83,10 +83,12 @@ class DriveItem {
     if (mimeType.contains('pdf')) return Icons.picture_as_pdf_rounded;
     if (mimeType.contains('image')) return Icons.image_rounded;
     if (mimeType.contains('video')) return Icons.videocam_rounded;
-    if (mimeType.contains('sheet') || mimeType.contains('excel'))
+    if (mimeType.contains('sheet') || mimeType.contains('excel')) {
       return Icons.table_chart_rounded;
-    if (mimeType.contains('word') || mimeType.contains('document'))
+    }
+    if (mimeType.contains('word') || mimeType.contains('document')) {
       return Icons.description_rounded;
+    }
     if (mimeType.contains('presentation')) return Icons.slideshow_rounded;
     if (mimeType.contains('text')) return Icons.note_rounded;
     return Icons.insert_drive_file_rounded;

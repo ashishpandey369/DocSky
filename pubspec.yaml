@@ -1,5 +1,5 @@
 name: aicte_docvault
-description: DocVault - Document Management App
+description: DocSky - Document Management App
 publish_to: 'none'
 version: 3.6.9+214
 
@@ -23,6 +23,7 @@ dependencies:
   file_picker: ^10.3.10
   share_plus: ^12.0.1
   url_launcher: ^6.3.2
+  archive: ^4.0.9
 
   # UI helpers
   cached_network_image: ^3.3.1

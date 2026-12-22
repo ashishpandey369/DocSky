@@ -6,6 +6,7 @@ import '../services/drive_service.dart';
 import '../services/org_service.dart';
 import '../theme/app_theme.dart';
 import 'org_home_screen.dart';
+import 'org_pending_screen.dart';
 
 class OrgLoginScreen extends StatefulWidget {
   const OrgLoginScreen({super.key});
@@ -32,30 +33,34 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
     super.dispose();
   }
 
-// ── Step 1: Google Sign-In (silent or picker) ──────────────────────────────
+  // ── Step 1: Google Sign-In ─────────────────────────────────────────────────
   Future<void> _signInWithGoogle() async {
     setState(() => _loading = true);
     try {
       await AuthService.signIn(AppMode.official);
       final account = AuthService.currentAccount;
       if (account == null) {
-        setState(() => _loading = false);
+        if (mounted) setState(() => _loading = false);
         return;
       }
       if (_nameCtrl.text.trim().isEmpty && account.displayName != null) {
         _nameCtrl.text = account.displayName!;
       }
-      setState(() {
-        _googleAccount = account;
-        _loading = false;
-      });
-    } catch (e) {
-      setState(() => _loading = false);
-      _showError('Sign-in failed. Try again.');
+      if (mounted) {
+        setState(() {
+          _googleAccount = account;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loading = false);
+        _showError('Sign-in failed. Try again.');
+      }
     }
   }
 
-  // ── Join org ───────────────────────────────────────────────────────────────
+  // ── Join org (or submit approval request) ──────────────────────────────────
   Future<void> _joinOrg() async {
     if (!_formKey.currentState!.validate()) return;
     if (_googleAccount == null) {
@@ -66,23 +71,38 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
     setState(() => _loading = true);
 
     try {
-      // Join / re-verify via Firestore
-      final org = await OrgService.joinOrganisation(
+      final result = await OrgService.joinOrganisation(
         orgId: _orgIdCtrl.text.trim(),
         password: _passwordCtrl.text,
         memberEmail: _googleAccount!.email,
         memberName: _nameCtrl.text.trim(),
       );
 
-      // Init Drive for this account
+      final org = result.org;
+
+      if (result.status == JoinStatus.pending) {
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => OrgPendingScreen(
+              orgId: org.orgId,
+              orgName: org.orgName,
+              orgType: org.orgType,
+              memberEmail: _googleAccount!.email,
+              memberName: _nameCtrl.text.trim(),
+            ),
+          ),
+        );
+        return;
+      }
+
+      // Already an approved member -> initialize Drive & open OrgHomeScreen
       await DriveService.init(email: _googleAccount!.email);
 
-      // Get member role
       final member = org.memberByEmail(_googleAccount!.email);
       final role = member?.role ?? 'member';
       final name = member?.name ?? _nameCtrl.text.trim();
 
-      // Save session locally
       await OrgService.saveOrgSession(
         orgId: org.orgId,
         orgName: org.orgName,
@@ -95,7 +115,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
 
       if (!mounted) return;
 
-      Navigator.of(context).pushAndRemoveUntil(
+      Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => OrgHomeScreen(
             orgId: org.orgId,
@@ -107,11 +127,12 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
             driveFolderId: org.driveFolderId,
           ),
         ),
-        (route) => false,
       );
     } catch (e) {
-      setState(() => _loading = false);
-      _showError(e.toString().replaceAll('Exception: ', ''));
+      if (mounted) {
+        setState(() => _loading = false);
+        _showError(e.toString().replaceAll('Exception: ', ''));
+      }
     }
   }
 
@@ -184,9 +205,9 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                                   letterSpacing: -0.5)),
                           const SizedBox(height: 6),
                           Text(
-                            'Get the Org ID and password from your admin.',
+                            'Enter the Org ID and password from your admin. New requests require admin approval.',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.7),
+                              color: Colors.white.withValues(alpha: 0.75),
                               fontSize: 13,
                             ),
                           ),
@@ -197,11 +218,10 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                     const SizedBox(height: 28),
 
                     // ── Google Sign-In ────────────────────────────────────
-                    _SectionLabel(label: 'Your Google Account'),
+                    const _SectionLabel(label: 'Your Google Account'),
                     const SizedBox(height: 10),
 
                     if (_googleAccount != null) ...[
-                      // Signed-in chip
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 12),
@@ -268,7 +288,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                             side: BorderSide(color: divColor, width: 1.5),
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14)),
-                            foregroundColor: AppColors.textDark,
+                            foregroundColor: context.textPrimary,
                           ),
                         ),
                       ),
@@ -277,7 +297,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                     const SizedBox(height: 24),
 
                     // ── Your name ─────────────────────────────────────────
-                    _SectionLabel(label: 'Your Name'),
+                    const _SectionLabel(label: 'Your Name'),
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _nameCtrl,
@@ -294,7 +314,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                     const SizedBox(height: 20),
 
                     // ── Org ID ────────────────────────────────────────────
-                    _SectionLabel(label: 'Organisation ID'),
+                    const _SectionLabel(label: 'Organisation ID'),
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _orgIdCtrl,
@@ -308,7 +328,6 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                           : null,
                     ),
 
-                    // Hint box
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -318,15 +337,15 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: divColor),
                       ),
-                      child: Row(children: [
-                        const Icon(Icons.info_outline_rounded,
+                      child: const Row(children: [
+                        Icon(Icons.info_outline_rounded,
                             size: 15, color: AppColors.textLight),
-                        const SizedBox(width: 8),
+                        SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Ask your admin for the Org ID. '
                             'It looks like: Company_Name',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 11, color: AppColors.textLight),
                           ),
                         ),
@@ -336,7 +355,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                     const SizedBox(height: 20),
 
                     // ── Password ──────────────────────────────────────────
-                    _SectionLabel(label: 'Organisation Password'),
+                    const _SectionLabel(label: 'Organisation Password'),
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _passwordCtrl,
@@ -374,7 +393,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Join Organisation',
+                        child: const Text('Request to Join',
                             style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -397,10 +416,10 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
         children: [
           CircularProgressIndicator(color: AppColors.blue),
           SizedBox(height: 20),
-          Text('Joining organisation…',
+          Text('Verifying organisation…',
               style: TextStyle(fontSize: 14, color: AppColors.textMid)),
           SizedBox(height: 6),
-          Text('Verifying credentials…',
+          Text('Checking credentials…',
               style: TextStyle(fontSize: 12, color: AppColors.textLight)),
         ],
       ),
@@ -418,9 +437,9 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(label,
-        style: const TextStyle(
+        style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark));
+            color: context.textPrimary));
   }
 }

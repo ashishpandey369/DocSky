@@ -28,7 +28,7 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  print("🔥 Firebase initialized successfully");
+  debugPrint('Firebase initialized successfully');
 
   await loadSavedTheme();
 
@@ -37,11 +37,11 @@ void main() async {
     statusBarIconBrightness: Brightness.light,
   ));
 
-  runApp(const DocVaultApp());
+  runApp(const DocSkyApp());
 }
 
-class DocVaultApp extends StatelessWidget {
-  const DocVaultApp({super.key});
+class DocSkyApp extends StatelessWidget {
+  const DocSkyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +49,7 @@ class DocVaultApp extends StatelessWidget {
       valueListenable: themeNotifier,
       builder: (_, mode, __) {
         return MaterialApp(
-          title:        'DocVault',
+          title:        'DocSky',
           debugShowCheckedModeBanner: false,
           theme:        AppTheme.light,
           darkTheme:    AppTheme.dark,

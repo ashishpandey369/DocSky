@@ -1,9 +1,19 @@
+import 'dart:convert';
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
 import '../models/organisation.dart';
 import 'drive_service.dart';
+
+enum JoinStatus { approved, pending }
+
+class JoinOrgResult {
+  final JoinStatus status;
+  final Organisation org;
+
+  const JoinOrgResult({required this.status, required this.org});
+}
 
 // ─────────────────────────────────────────────
 //  ORG SERVICE
@@ -13,7 +23,6 @@ class OrgService {
   static FirebaseFirestore get _db => FirebaseFirestore.instance;
   static const _collection = 'organisations';
 
-  // SharedPrefs keys
   static const _keyOrgId = 'org_id';
   static const _keyOrgName = 'org_name';
   static const _keyOrgType = 'org_type';
@@ -22,42 +31,42 @@ class OrgService {
   static const _keyMemberRole = 'org_member_role';
   static const _keyDriveFolderId = 'org_drive_folder_id';
 
-  // ── Password hashing ───────────────────────────────────────────────────────
-  static String _hashPassword(String password) {
-    final bytes = utf8.encode(password);
-    final digest = sha256.convert(bytes);
-    return digest.toString();
+  // ── Salted SHA-256 password hashing (supports legacy unsalted hashes) ─────
+  static String _hashPasswordSalted(String password) {
+    final rng = Random.secure();
+    final saltBytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final salt = base64UrlEncode(saltBytes);
+    final digest = sha256.convert(utf8.encode('$salt:$password')).toString();
+    return '$salt:$digest';
+  }
+
+  static bool _verifyPassword(String password, String storedHash) {
+    if (storedHash.contains(':')) {
+      final parts = storedHash.split(':');
+      if (parts.length == 2) {
+        final salt = parts[0];
+        final expected = parts[1];
+        final actual = sha256.convert(utf8.encode('$salt:$password')).toString();
+        return actual == expected;
+      }
+    }
+    // Legacy unsalted SHA-256 fallback
+    final legacy = sha256.convert(utf8.encode(password)).toString();
+    return legacy == storedHash;
   }
 
   // ── Generate Org ID from name ──────────────────────────────────────────────
-  // "MIT Engineering College" → "MIT_Engineering_College"
   static String generateOrgId(String orgName) {
     return orgName
         .trim()
-        .replaceAll(RegExp(r'[^\w\s]'), '') // remove special chars
-        .replaceAll(RegExp(r'\s+'), '_'); // spaces → underscores
+        .replaceAll(RegExp(r'[^\w\s]'), '')
+        .replaceAll(RegExp(r'\s+'), '_');
   }
 
   // ── Check if Org ID already exists ────────────────────────────────────────
   static Future<bool> orgIdExists(String orgId) async {
-    try {
-      print("🔍 Checking Firestore for Org ID: $orgId");
-
-      final doc = await _db.collection(_collection).doc(orgId).get();
-
-      print("✅ Firestore query completed");
-      print("📄 Document exists: ${doc.exists}");
-
-      return doc.exists;
-    } on FirebaseException catch (e) {
-      print("❌ FIREBASE ERROR");
-      print("Code: ${e.code}");
-      print("Message: ${e.message}");
-      rethrow;
-    } catch (e) {
-      print("❌ UNKNOWN ERROR: $e");
-      rethrow;
-    }
+    final doc = await _db.collection(_collection).doc(orgId).get();
+    return doc.exists;
   }
 
   // ── Create Organisation ────────────────────────────────────────────────────
@@ -71,7 +80,6 @@ class OrgService {
   }) async {
     final orgId = generateOrgId(orgName);
 
-    // Double check ID is not taken
     if (await orgIdExists(orgId)) {
       throw Exception('Organisation ID "$orgId" is already taken.');
     }
@@ -80,8 +88,7 @@ class OrgService {
       orgId: orgId,
       orgName: orgName,
       orgType: orgType,
-      passwordHash: _hashPassword(password),
-      passwordVisible: password,
+      passwordHash: _hashPasswordSalted(password),
       createdBy: adminEmail,
       createdAt: DateTime.now(),
       driveFolderId: driveFolderId,
@@ -93,110 +100,170 @@ class OrgService {
           joinedAt: DateTime.now(),
         ),
       ],
+      memberEmails: [adminEmail.toLowerCase()],
+      pendingRequests: const [],
+      pendingEmails: const [],
     );
 
     await _db.collection(_collection).doc(orgId).set(org.toMap());
   }
 
-// ── Join Organisation ──────────────────────────────────────────────────────
-  static Future<Organisation> joinOrganisation({
+  // ── Request / Join Organisation with password ──────────────────────────────
+  // Approved members enter immediately; new users push an approval request
+  // to the org admin in Firestore and must wait until approved.
+  static Future<JoinOrgResult> joinOrganisation({
     required String orgId,
     required String password,
     required String memberEmail,
     required String memberName,
   }) async {
-    // 1. Check org exists
-    final doc = await _db.collection(_collection).doc(orgId).get();
+    final docRef = _db.collection(_collection).doc(orgId);
+    final doc = await docRef.get();
 
     if (!doc.exists) {
       throw Exception('Organisation "$orgId" does not exist.');
     }
 
-    final Map<String, dynamic> data = Map<String, dynamic>.from(doc.data()!);
+    final data = Map<String, dynamic>.from(doc.data()!);
     final org = Organisation.fromMap(data);
 
-    // 2. Verify password
-    if (org.passwordHash != _hashPassword(password)) {
+    if (!_verifyPassword(password, org.passwordHash)) {
       throw Exception('Incorrect password. Please try again.');
     }
 
-    // 3. Check if already a member
-    final existing = org.memberByEmail(memberEmail);
-    if (existing != null) {
-      // Already a member — just return org (re-login)
-      // Try to share folder if admin is logged in
-      if (DriveService.isReady) {
-        try {
-          await DriveService.shareWithEmail(org.driveFolderId, memberEmail,
-              role: 'writer');
-        } catch (_) {}
+    final lowerEmail = memberEmail.toLowerCase();
+
+    // Already an approved member -> allow entry & backfill memberEmails if needed
+    final existingMember = org.memberByEmail(memberEmail);
+    if (existingMember != null) {
+      if (!org.memberEmails.contains(lowerEmail)) {
+        await docRef.update({
+          'memberEmails': FieldValue.arrayUnion([lowerEmail]),
+        });
       }
-      return org;
+      return JoinOrgResult(status: JoinStatus.approved, org: org);
     }
 
-    // 4. Add new member to Firestore
-    final newMember = OrgMember(
-      name: memberName,
-      email: memberEmail,
-      role: 'member',
-      joinedAt: DateTime.now(),
+    // Not yet approved -> ensure a pending join request exists for admin review
+    final existingRequest = org.pendingRequestByEmail(memberEmail);
+    if (existingRequest == null) {
+      final request = OrgJoinRequest(
+        name: memberName,
+        email: memberEmail,
+        requestedAt: DateTime.now(),
+      );
+      await docRef.update({
+        'pendingRequests': FieldValue.arrayUnion([request.toMap()]),
+        'pendingEmails': FieldValue.arrayUnion([lowerEmail]),
+      });
+    }
+
+    final updated = await docRef.get();
+    final updatedOrg =
+        Organisation.fromMap(Map<String, dynamic>.from(updated.data()!));
+    return JoinOrgResult(status: JoinStatus.pending, org: updatedOrg);
+  }
+
+  // ── Admin approves a pending join request & shares Drive folder ────────────
+  static Future<void> approveJoinRequest({
+    required String orgId,
+    required OrgJoinRequest request,
+  }) async {
+    final docRef = _db.collection(_collection).doc(orgId);
+    final doc = await docRef.get();
+    if (!doc.exists) throw Exception('Organisation not found.');
+
+    final org = Organisation.fromMap(Map<String, dynamic>.from(doc.data()!));
+
+    // Grant Google Drive folder writer access from the Admin's Drive session
+    await DriveService.shareWithEmail(
+      org.driveFolderId,
+      request.email,
+      role: 'writer',
     );
 
-    await _db.collection(_collection).doc(orgId).update({
-      'members': FieldValue.arrayUnion([newMember.toMap()]),
-    });
-
-    // 5. Share folder with new member if Drive is ready (admin logged in)
-    if (DriveService.isReady) {
-      try {
-        await DriveService.shareWithEmail(org.driveFolderId, memberEmail,
-            role: 'writer');
-      } catch (_) {}
+    final updatedRequests = org.pendingRequests
+        .where((r) => r.email.toLowerCase() != request.email.toLowerCase())
+        .toList();
+    final updatedMembers = [...org.members];
+    if (org.memberByEmail(request.email) == null) {
+      updatedMembers.add(OrgMember(
+        name: request.name,
+        email: request.email,
+        role: 'member',
+        joinedAt: DateTime.now(),
+      ));
     }
 
-    // Return updated org
-    final updated = await _db.collection(_collection).doc(orgId).get();
-    final Map<String, dynamic> updatedData =
-        Map<String, dynamic>.from(updated.data()!);
-    return Organisation.fromMap(updatedData);
+    await docRef.update({
+      'members': updatedMembers.map((m) => m.toMap()).toList(),
+      'memberEmails':
+          updatedMembers.map((m) => m.email.toLowerCase()).toSet().toList(),
+      'pendingRequests': updatedRequests.map((r) => r.toMap()).toList(),
+      'pendingEmails':
+          updatedRequests.map((r) => r.email.toLowerCase()).toSet().toList(),
+    });
+  }
+
+  // ── Admin rejects or user cancels a pending join request ───────────────────
+  static Future<void> removeJoinRequest({
+    required String orgId,
+    required String email,
+  }) async {
+    final docRef = _db.collection(_collection).doc(orgId);
+    final doc = await docRef.get();
+    if (!doc.exists) return;
+
+    final org = Organisation.fromMap(Map<String, dynamic>.from(doc.data()!));
+    final updatedRequests = org.pendingRequests
+        .where((r) => r.email.toLowerCase() != email.toLowerCase())
+        .toList();
+
+    await docRef.update({
+      'pendingRequests': updatedRequests.map((r) => r.toMap()).toList(),
+      'pendingEmails':
+          updatedRequests.map((r) => r.email.toLowerCase()).toSet().toList(),
+    });
   }
 
   // ── Get Organisation by ID ─────────────────────────────────────────────────
   static Future<Organisation?> getOrg(String orgId) async {
     final doc = await _db.collection(_collection).doc(orgId).get();
     if (!doc.exists) return null;
-    final orgData = Map<String, dynamic>.from(doc.data()!);
-    return Organisation.fromMap(orgData);
+    return Organisation.fromMap(Map<String, dynamic>.from(doc.data()!));
+  }
+
+  // ── Real-time stream of an Organisation ────────────────────────────────────
+  static Stream<Organisation?> orgStream(String orgId) {
+    return _db.collection(_collection).doc(orgId).snapshots().map((snap) {
+      if (!snap.exists || snap.data() == null) return null;
+      return Organisation.fromMap(Map<String, dynamic>.from(snap.data()!));
+    });
   }
 
   // ── Get live members stream ────────────────────────────────────────────────
   static Stream<List<OrgMember>> membersStream(String orgId) {
-    return _db.collection(_collection).doc(orgId).snapshots().map((snap) {
-      if (!snap.exists) return [];
-      final data = snap.data()!;
-      final list = data['members'] as List<dynamic>? ?? [];
-      return list
-          .map((m) => OrgMember.fromMap(Map<String, dynamic>.from(m)))
-          .toList();
-    });
+    return orgStream(orgId).map((org) => org?.members ?? []);
   }
 
-  // ── Remove member (admin only) ─────────────────────────────────────────────
+  // ── Remove member (admin or member leaving) ────────────────────────────────
   static Future<void> removeMember({
     required String orgId,
     required String memberEmail,
   }) async {
-    final doc = await _db.collection(_collection).doc(orgId).get();
+    final docRef = _db.collection(_collection).doc(orgId);
+    final doc = await docRef.get();
     if (!doc.exists) return;
 
-    final data = Map<String, dynamic>.from(doc.data()!);
-    final org = Organisation.fromMap(data);
+    final org = Organisation.fromMap(Map<String, dynamic>.from(doc.data()!));
+    final lower = memberEmail.toLowerCase();
+    final updatedMembers =
+        org.members.where((m) => m.email.toLowerCase() != lower).toList();
 
-    final member = org.memberByEmail(memberEmail);
-    if (member == null) return;
-
-    await _db.collection(_collection).doc(orgId).update({
-      'members': FieldValue.arrayRemove([member.toMap()]),
+    await docRef.update({
+      'members': updatedMembers.map((m) => m.toMap()).toList(),
+      'memberEmails':
+          updatedMembers.map((m) => m.email.toLowerCase()).toSet().toList(),
     });
   }
 
@@ -248,32 +315,35 @@ class OrgService {
     await prefs.remove(_keyDriveFolderId);
   }
 
-  // ── Check if session exists ───────────────────────────────────────────────
   static Future<bool> hasOrgSession() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_keyOrgId) != null;
   }
 
-  static Future<List<Organisation>> getUserOrganisations(
-  String email,
-) async {
-  final snapshot = await _db.collection(_collection).get();
+  // ── Indexed query for approved user organisations ──────────────────────────
+  static Future<List<Organisation>> getUserOrganisations(String email) async {
+    final lower = email.toLowerCase();
+    final snapshot = await _db
+        .collection(_collection)
+        .where('memberEmails', arrayContains: lower)
+        .get();
 
-  final List<Organisation> organisations = [];
-
-  for (final doc in snapshot.docs) {
-    final org = Organisation.fromMap(doc.data());
-
-    final isMember = org.members.any(
-      (m) => m.email.toLowerCase() == email.toLowerCase(),
-    );
-
-    if (isMember) {
-      organisations.add(org);
-    }
+    return snapshot.docs
+        .map((doc) => Organisation.fromMap(doc.data()))
+        .toList();
   }
 
-  return organisations;
-}
+  // ── Indexed query for user's pending join requests ─────────────────────────
+  static Future<List<Organisation>> getUserPendingOrganisations(
+      String email) async {
+    final lower = email.toLowerCase();
+    final snapshot = await _db
+        .collection(_collection)
+        .where('pendingEmails', arrayContains: lower)
+        .get();
 
+    return snapshot.docs
+        .map((doc) => Organisation.fromMap(doc.data()))
+        .toList();
+  }
 }

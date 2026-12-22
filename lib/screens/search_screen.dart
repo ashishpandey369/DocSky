@@ -307,28 +307,12 @@ class _SearchShareSheetState extends State<_SearchShareSheet> {
       final link = await DriveService.makePublic(widget.item.id);
       if (!mounted) return;
       Navigator.pop(context);
-      await Share.share(
-        '${widget.item.name}\n\n$link',
-        subject: 'DocVault: ${widget.item.name}',
-      );
+      await SharePlus.instance.share(ShareParams(
+        text: '${widget.item.name}\n\n$link',
+        subject: 'DocSky: ${widget.item.name}',
+      ));
     } catch (e) {
-      setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _shareDeepLink() async {
-    setState(() => _loading = true);
-    try {
-      await DriveService.makePublic(widget.item.id);
-      final deepLink = DriveService.getDeepLink(widget.item);
-      if (!mounted) return;
-      Navigator.pop(context);
-      await Share.share(
-        'Open "${widget.item.name}" in DocVault:\n\n$deepLink',
-        subject: 'DocVault: ${widget.item.name}',
-      );
-    } catch (e) {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -362,12 +346,6 @@ class _SearchShareSheetState extends State<_SearchShareSheet> {
             label: 'Share via apps',
             color: AppColors.teal,
             onTap: _shareViaLink,
-          ),
-          _OptionTile(
-            icon:  Icons.phonelink_rounded,
-            label: 'Open in DocSky app',
-            color: AppColors.navy,
-            onTap: _shareDeepLink,
           ),
         ],
         const SizedBox(height: 8),
@@ -406,10 +384,10 @@ class _OptionTile extends StatelessWidget {
         child: Icon(icon, color: color, size: 20),
       ),
       title: Text(label,
-          style: const TextStyle(
+          style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w500,
-              color: AppColors.textDark)),
+              color: context.textPrimary)),
     );
   }
 }

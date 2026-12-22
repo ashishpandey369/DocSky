@@ -1,75 +1,92 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:archive/archive.dart';
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
 import 'auth_service.dart';
 
+class _CachedApi {
+  final drive.DriveApi api;
+  final DateTime createdAt;
+  const _CachedApi(this.api, this.createdAt);
+
+  bool get isFresh =>
+      DateTime.now().difference(createdAt) < const Duration(minutes: 45);
+}
+
 class DriveService {
-  // Cache API per email — survives profile switches within same session
-  static final Map<String, drive.DriveApi> _apiCache = {};
+  static final Map<String, _CachedApi> _apiCache = {};
   static String? _currentEmail;
 
-  // ── Check if email has cached API ─────────────────────────────────────────
-  static bool isCachedFor(String email) => _apiCache.containsKey(email);
+  static bool isCachedFor(String email) {
+    final key = email.toLowerCase();
+    return _apiCache.containsKey(key) && _apiCache[key]!.isFresh;
+  }
 
   static bool get isReady =>
-      _currentEmail != null && _apiCache.containsKey(_currentEmail);
+      _currentEmail != null &&
+      _apiCache.containsKey(_currentEmail!) &&
+      _apiCache[_currentEmail!]!.isFresh;
 
-  // ── Switch to a cached email ───────────────────────────────────────────────
   static Future<void> switchTo(String email) async {
-    if (_apiCache.containsKey(email)) {
-      _currentEmail = email;
+    final key = email.toLowerCase();
+    if (_apiCache.containsKey(key) && _apiCache[key]!.isFresh) {
+      _currentEmail = key;
       return;
     }
-    // Not cached — need to init
     await init(email: email);
   }
 
-  // ── Init — creates API client for current Google session ───────────────────
+  // ── Init — creates fresh API client for target Google session ──────────────
   static Future<void> init({String? email}) async {
-    final targetEmail = email ?? _currentEmail;
+    final targetEmail = (email ?? _currentEmail)?.toLowerCase();
 
-    // Already cached for this email — just switch
-    if (targetEmail != null && _apiCache.containsKey(targetEmail)) {
+    if (targetEmail != null &&
+        _apiCache.containsKey(targetEmail) &&
+        _apiCache[targetEmail]!.isFresh &&
+        AuthService.currentAccount?.email.toLowerCase() == targetEmail) {
       _currentEmail = targetEmail;
       return;
     }
 
-    // Create fresh API client
-    try {
-      final client = await AuthService.instance.authenticatedClient();
-      if (client != null) {
-        final api = drive.DriveApi(client);
-        final currentUser = AuthService.currentAccount;
-        final resolvedEmail = currentUser?.email ?? targetEmail;
-        if (resolvedEmail != null) {
-          _apiCache[resolvedEmail] = api;
-          _currentEmail = resolvedEmail;
-        } else {
-          throw Exception('Could not determine account email.');
-        }
-      } else {
-        throw Exception('Could not authenticate with Google Drive.');
-      }
-    } catch (e) {
-      rethrow;
+    if (targetEmail != null &&
+        AuthService.currentAccount?.email.toLowerCase() != targetEmail) {
+      await AuthService.signInSilentlyForEmail(targetEmail);
     }
+
+    final client = await AuthService.instance.authenticatedClient();
+    if (client == null) {
+      throw Exception('Could not authenticate with Google Drive.');
+    }
+
+    final currentUser = AuthService.currentAccount;
+    final resolvedEmail = (currentUser?.email ?? targetEmail)?.toLowerCase();
+    if (resolvedEmail == null) {
+      throw Exception('Could not determine account email.');
+    }
+    if (targetEmail != null && resolvedEmail != targetEmail) {
+      throw Exception(
+        'Signed in as $resolvedEmail, expected $targetEmail. Please sign in with the matching Google account.',
+      );
+    }
+
+    _apiCache[resolvedEmail] = _CachedApi(drive.DriveApi(client), DateTime.now());
+    _currentEmail = resolvedEmail;
   }
 
-  // ── Clear cache for a specific email (on sign out) ────────────────────────
   static void clearCache(String email) {
-    _apiCache.remove(email);
-    if (_currentEmail == email) _currentEmail = null;
+    final key = email.toLowerCase();
+    _apiCache.remove(key);
+    if (_currentEmail == key) _currentEmail = null;
   }
 
-  // ── Get current API ────────────────────────────────────────────────────────
   static drive.DriveApi get api {
     if (_currentEmail == null || !_apiCache.containsKey(_currentEmail)) {
       throw Exception('DriveService not initialised. Call init() first.');
     }
-    return _apiCache[_currentEmail]!;
+    return _apiCache[_currentEmail]!.api;
   }
 
   // ── Create full folder structure ───────────────────────────────────────────
@@ -127,46 +144,93 @@ class DriveService {
     final res = await api.files.list(
       q: q,
       orderBy: 'folder,name',
-      $fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink)',
+      pageSize: 200,
+      $fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink,parents)',
     );
-    return (res.files ?? [])
-        .map((f) => DriveItem(
-              id: f.id!,
-              name: f.name!,
-              mimeType: f.mimeType ?? '',
-              modifiedTime: f.modifiedTime?.toIso8601String(),
-              size: f.size != null
-                  ? int.tryParse(f.size.toString())
-                  : null,
-              webViewLink: f.webViewLink,
-            ))
-        .toList();
+    return (res.files ?? []).map(_toDriveItem).toList();
   }
 
-  // ── Search ─────────────────────────────────────────────────────────────────
+  static DriveItem _toDriveItem(drive.File f) {
+    return DriveItem(
+      id: f.id!,
+      name: f.name ?? 'Untitled',
+      mimeType: f.mimeType ?? '',
+      modifiedTime: f.modifiedTime?.toIso8601String(),
+      size: f.size != null ? int.tryParse(f.size.toString()) : null,
+      webViewLink: f.webViewLink,
+      parents: f.parents?.firstOrNull,
+    );
+  }
+
+  // ── Search recursively within optional rootFolderId ────────────────────────
   static Future<List<DriveItem>> searchFiles(
     String query, {
     String? parentId,
   }) async {
     final safeQuery = query.replaceAll("'", "\\'");
-    var q = "name contains '$safeQuery' and trashed=false";
-    if (parentId != null) q += " and '$parentId' in parents";
+    final q = "name contains '$safeQuery' and trashed=false";
     final res = await api.files.list(
       q: q,
-      $fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink)',
+      pageSize: 100,
+      $fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink,parents)',
     );
-    return (res.files ?? [])
-        .map((f) => DriveItem(
-              id: f.id!,
-              name: f.name!,
-              mimeType: f.mimeType ?? '',
-              modifiedTime: f.modifiedTime?.toIso8601String(),
-              size: f.size != null
-                  ? int.tryParse(f.size.toString())
-                  : null,
-              webViewLink: f.webViewLink,
-            ))
-        .toList();
+
+    final candidates = res.files ?? [];
+    if (parentId == null || candidates.isEmpty) {
+      return candidates.map(_toDriveItem).toList();
+    }
+
+    // Walk ancestor chain with memoization so nested subfolder files are found
+    final Map<String, bool> underRootCache = {parentId: true};
+    final Map<String, List<String>> parentsCache = {};
+
+    Future<bool> isDescendant(String folderId, Set<String> visited) async {
+      if (underRootCache.containsKey(folderId)) {
+        return underRootCache[folderId]!;
+      }
+      if (visited.contains(folderId)) return false;
+      visited.add(folderId);
+
+      List<String> parents;
+      if (parentsCache.containsKey(folderId)) {
+        parents = parentsCache[folderId]!;
+      } else {
+        try {
+          final meta = await api.files.get(
+            folderId,
+            $fields: 'parents',
+          ) as drive.File;
+          parents = meta.parents ?? [];
+          parentsCache[folderId] = parents;
+        } catch (_) {
+          underRootCache[folderId] = false;
+          return false;
+        }
+      }
+
+      for (final p in parents) {
+        if (p == parentId || await isDescendant(p, visited)) {
+          underRootCache[folderId] = true;
+          return true;
+        }
+      }
+      underRootCache[folderId] = false;
+      return false;
+    }
+
+    final matched = <DriveItem>[];
+    for (final f in candidates) {
+      final directParents = f.parents ?? [];
+      bool ok = false;
+      for (final p in directParents) {
+        if (await isDescendant(p, <String>{})) {
+          ok = true;
+          break;
+        }
+      }
+      if (ok) matched.add(_toDriveItem(f));
+    }
+    return matched;
   }
 
   // ── Upload file from path ──────────────────────────────────────────────────
@@ -190,16 +254,7 @@ class DriveService {
       uploadMedia: media,
       $fields: 'id,name,mimeType,modifiedTime,size,webViewLink',
     );
-    return DriveItem(
-      id: created.id!,
-      name: created.name!,
-      mimeType: created.mimeType ?? mimeType,
-      modifiedTime: created.modifiedTime?.toIso8601String(),
-      size: created.size != null
-          ? int.tryParse(created.size.toString())
-          : null,
-      webViewLink: created.webViewLink,
-    );
+    return _toDriveItem(created);
   }
 
   // ── Upload from bytes (notepad) ────────────────────────────────────────────
@@ -219,61 +274,132 @@ class DriveService {
       uploadMedia: media,
       $fields: 'id,name,mimeType,modifiedTime,size,webViewLink',
     );
-    return DriveItem(
-      id: created.id!,
-      name: created.name!,
-      mimeType: created.mimeType ?? mimeType,
-      modifiedTime: created.modifiedTime?.toIso8601String(),
-      size: created.size != null
-          ? int.tryParse(created.size.toString())
-          : null,
-      webViewLink: created.webViewLink,
-    );
+    return _toDriveItem(created);
   }
 
-  // ── Download file ──────────────────────────────────────────────────────────
-  static Future<String> downloadFile(DriveItem item) async {
-    final response = await api.files.get(
-      item.id,
-      downloadOptions: drive.DownloadOptions.fullMedia,
-    ) as drive.Media;
-    final dir = await getApplicationDocumentsDirectory();
-    final filePath = '${dir.path}/${item.name}';
-    final file = File(filePath);
-    final List<int> dataStore = [];
-    await for (final data in response.stream) {
-      dataStore.addAll(data);
+  static Future<Directory> _downloadsBaseDir() async {
+    if (Platform.isAndroid) {
+      final ext = await getExternalStorageDirectory();
+      if (ext != null) {
+        final dir = Directory('${ext.path}/DocSky');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        return dir;
+      }
     }
-    await file.writeAsBytes(dataStore);
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory('${appDir.path}/DocSky');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  static (String, String)? _googleExportSpec(String mimeType) {
+    switch (mimeType) {
+      case 'application/vnd.google-apps.document':
+        return ('application/pdf', '.pdf');
+      case 'application/vnd.google-apps.spreadsheet':
+        return (
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          '.xlsx'
+        );
+      case 'application/vnd.google-apps.presentation':
+        return (
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          '.pptx'
+        );
+      case 'application/vnd.google-apps.drawing':
+        return ('image/png', '.png');
+      default:
+        return null;
+    }
+  }
+
+  static Future<(String, List<int>)> _fetchFileBytes(DriveItem item) async {
+    final exportSpec = _googleExportSpec(item.mimeType);
+    final drive.Media media;
+    final String fileName;
+
+    if (exportSpec != null) {
+      media = await api.files.export(
+        item.id,
+        exportSpec.$1,
+        downloadOptions: drive.DownloadOptions.fullMedia,
+      ) as drive.Media;
+      fileName = item.name.endsWith(exportSpec.$2)
+          ? item.name
+          : '${item.name}${exportSpec.$2}';
+    } else {
+      media = await api.files.get(
+        item.id,
+        downloadOptions: drive.DownloadOptions.fullMedia,
+      ) as drive.Media;
+      fileName = item.name;
+    }
+
+    final bytes = <int>[];
+    await for (final chunk in media.stream) {
+      bytes.addAll(chunk);
+    }
+    return (fileName, bytes);
+  }
+
+  // ── Download single file ───────────────────────────────────────────────────
+  static Future<String> downloadFile(DriveItem item) async {
+    final (resolvedName, bytes) = await _fetchFileBytes(item);
+    final dir = await _downloadsBaseDir();
+    final filePath = '${dir.path}/$resolvedName';
+    final file = File(filePath);
+    await file.writeAsBytes(bytes);
     return filePath;
   }
 
-  // ── Download folder ────────────────────────────────────────────────────────
-  static Future<String> downloadFolderAsZip(DriveItem folder) async {
-    final files = await listFiles(folder.id);
-    final dir = await getApplicationDocumentsDirectory();
-    final zipDir = Directory('${dir.path}/${folder.name}');
-    if (!zipDir.existsSync()) zipDir.createSync(recursive: true);
-    for (final file in files) {
-      if (!file.isFolder) {
-        try {
-          final response = await api.files.get(
-            file.id,
-            downloadOptions: drive.DownloadOptions.fullMedia,
-          ) as drive.Media;
-          final filePath = '${zipDir.path}/${file.name}';
-          final fileObj = File(filePath);
-          final List<int> dataStore = [];
-          await for (final data in response.stream) {
-            dataStore.addAll(data);
-          }
-          await fileObj.writeAsBytes(dataStore);
-        } catch (_) {
-          continue;
-        }
+  static Future<void> _collectArchiveFiles(
+    DriveItem item,
+    String prefix,
+    Archive archive,
+  ) async {
+    if (!item.isFolder) {
+      final (resolvedName, bytes) = await _fetchFileBytes(item);
+      final entryPath = prefix.isEmpty ? resolvedName : '$prefix/$resolvedName';
+      archive.addFile(ArchiveFile(entryPath, bytes.length, bytes));
+      return;
+    }
+
+    final children = await listFiles(item.id);
+    final nextPrefix = prefix.isEmpty ? item.name : '$prefix/${item.name}';
+    for (final child in children) {
+      try {
+        await _collectArchiveFiles(child, nextPrefix, archive);
+      } catch (_) {
+        continue;
       }
     }
-    return zipDir.path;
+  }
+
+  // ── Download single item (file or folder) as real .zip ─────────────────────
+  static Future<String> downloadFolderAsZip(DriveItem item) async {
+    return downloadItemsAsZip([item], zipName: item.name);
+  }
+
+  // ── Download multiple items into one real .zip archive ─────────────────────
+  static Future<String> downloadItemsAsZip(
+    List<DriveItem> items, {
+    required String zipName,
+  }) async {
+    final archive = Archive();
+    for (final item in items) {
+      await _collectArchiveFiles(item, '', archive);
+    }
+
+    final encoded = ZipEncoder().encode(archive);
+
+    final cleanName = zipName
+        .replaceAll(RegExp(r'[^\w\-. ]'), '_')
+        .trim();
+    final baseName = cleanName.isEmpty ? 'docsky_archive' : cleanName;
+    final dir = await _downloadsBaseDir();
+    final zipPath = '${dir.path}/$baseName.zip';
+    await File(zipPath).writeAsBytes(encoded);
+    return zipPath;
   }
 
   // ── Share — make public ────────────────────────────────────────────────────
@@ -282,10 +408,15 @@ class DriveService {
       ..type = 'anyone'
       ..role = 'reader';
     await api.permissions.create(permission, fileId);
-    final file =
-        await api.files.get(fileId, $fields: 'webViewLink') as drive.File;
-    return file.webViewLink ??
-        'https://drive.google.com/file/d/$fileId/view';
+    final file = await api.files.get(fileId, $fields: 'webViewLink,mimeType')
+        as drive.File;
+    if (file.webViewLink != null && file.webViewLink!.isNotEmpty) {
+      return file.webViewLink!;
+    }
+    final isFolder = file.mimeType == 'application/vnd.google-apps.folder';
+    return isFolder
+        ? 'https://drive.google.com/drive/folders/$fileId'
+        : 'https://drive.google.com/file/d/$fileId/view';
   }
 
   // ── Share with email ───────────────────────────────────────────────────────
@@ -305,14 +436,6 @@ class DriveService {
     );
   }
 
-  // ── Deep link ──────────────────────────────────────────────────────────────
-  static String getDeepLink(DriveItem item) {
-    final type = item.isFolder ? 'folder' : 'file';
-    return 'https://docvault.page.link/?type=$type'
-        '&id=${item.id}'
-        '&name=${Uri.encodeComponent(item.name)}';
-  }
-
   // ── Rename ─────────────────────────────────────────────────────────────────
   static Future<void> renameItem(String fileId, String newName) async {
     final update = drive.File()..name = newName;
@@ -325,20 +448,19 @@ class DriveService {
   }
 
   // ── Create personal workspace folder ───────────────────────────────────────
-  static Future<String> createPersonalWorkspaceFolder(String workspaceName) async {
+  static Future<String> createPersonalWorkspaceFolder(
+      String workspaceName) async {
     return await _createFolder(workspaceName, 'root');
   }
 
   // ── Create org folder structure from Map list ──────────────────────────────
-  // Used by CreateOrgScreen — takes List<Map<String,dynamic>> from organisation.dart
   static Future<String> createOrgStructure({
     required String orgName,
     required List<Map<String, dynamic>> folders,
   }) async {
     final rootId = await _createFolder(orgName, 'root');
     for (final cat in folders) {
-      final catId = await _createFolder(
-          cat['name'] as String, rootId);
+      final catId = await _createFolder(cat['name'] as String, rootId);
       final subs = cat['subs'] as List<dynamic>? ?? [];
       for (final sub in subs) {
         await _createFolder(sub as String, catId);
@@ -355,15 +477,7 @@ class DriveService {
 
   // ── Get shareable link for a file/folder ───────────────────────────────────
   static Future<String> getShareableLink(String fileId) async {
-    // First, make sure the file is shared
-    final permission = drive.Permission()
-      ..type = 'anyone'
-      ..role = 'reader';
-    await api.permissions.create(permission, fileId);
-
-    // Get the webViewLink
-    final file = await api.files.get(fileId, $fields: 'webViewLink') as drive.File;
-    return file.webViewLink ?? '';
+    return makePublic(fileId);
   }
 
   // ── Delete a file/folder permanently ───────────────────────────────────────

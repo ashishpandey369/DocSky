@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/models.dart';
+import '../models/organisation.dart';
 import '../services/org_service.dart';
 import '../services/drive_service.dart';
 import '../theme/app_theme.dart';
@@ -8,7 +10,7 @@ import '../widgets/widgets.dart';
 import 'folder_screen.dart';
 import 'search_screen.dart';
 import 'about_us_screen.dart';
-import '../models/organisation.dart';
+import 'login_screen.dart';
 import '../main.dart';
 
 class OrgHomeScreen extends StatefulWidget {
@@ -36,24 +38,69 @@ class OrgHomeScreen extends StatefulWidget {
 }
 
 class _OrgHomeScreenState extends State<OrgHomeScreen> {
-  String? _orgPassword;
-  List<OrgMember> _members = [];
+  List<OrgJoinRequest> _pendingRequests = [];
+  List<DriveItem> _customFolders = [];
   int _storageUsed = 0;
   int _storageTotal = 0;
   bool _initialising = true;
   String _statusMsg = 'Connecting to Google Drive…';
-  bool _showPassword = false;
+  StreamSubscription<Organisation?>? _orgSub;
+  bool _kickedOut = false;
 
   bool get _isAdmin => widget.memberRole == 'admin';
+  bool get _isCustomOrg => widget.orgType == 'custom';
 
-  List<AicteFolder> get _structure => officialStructure;
+  List<AicteFolder> get _structure =>
+      getAicteStructureByOrgType(widget.orgType);
 
   @override
   void initState() {
     super.initState();
-    _loadOrgPassword();
-    _loadMembers();
+    _listenOrg();
     _init();
+  }
+
+  @override
+  void dispose() {
+    _orgSub?.cancel();
+    super.dispose();
+  }
+
+  void _listenOrg() {
+    _orgSub = OrgService.orgStream(widget.orgId).listen((org) async {
+      if (!mounted) return;
+      if (org == null) {
+        _handleRevokedAccess('Organisation no longer exists.');
+        return;
+      }
+      final member = org.memberByEmail(widget.memberEmail);
+      if (member == null) {
+        _handleRevokedAccess(
+            'Your access to "${widget.orgName}" has not been approved or was removed.');
+        return;
+      }
+      setState(() {
+        _pendingRequests = org.pendingRequests;
+      });
+    });
+  }
+
+  Future<void> _handleRevokedAccess(String msg) async {
+    if (_kickedOut) return;
+    _kickedOut = true;
+    await OrgService.clearOrgSession();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: AppColors.error,
+    ));
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+    }
   }
 
   Future<void> _init() async {
@@ -63,7 +110,12 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     });
     try {
       await DriveService.init(email: widget.memberEmail);
-      setState(() => _statusMsg = 'Setting up folder structure…');
+      if (_isCustomOrg) {
+        final items = await DriveService.listFiles(widget.driveFolderId);
+        if (mounted) {
+          _customFolders = items.where((i) => i.isFolder).toList();
+        }
+      }
       final (used, total) = await DriveService.getStorageQuota();
       if (mounted) {
         setState(() {
@@ -83,27 +135,7 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     }
   }
 
-  Future<void> _loadOrgPassword() async {
-    try {
-      final org = await OrgService.getOrg(widget.orgId);
-      if (org != null && mounted) {
-        setState(() => _orgPassword = org.passwordVisible);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _loadMembers() async {
-    try {
-      final org = await OrgService.getOrg(widget.orgId);
-      if (org != null && mounted) {
-        setState(() {
-          _members = org.members;
-        });
-      }
-    } catch (_) {}
-  }
-
-  void _openFolder(AicteFolder folder) async {
+  Future<void> _openFolder(AicteFolder folder) async {
     try {
       final items = await DriveService.listFiles(widget.driveFolderId);
       final target = items.firstWhere(
@@ -127,7 +159,26 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
           ),
         ),
       );
-    } catch (_) {}
+    } catch (e) {
+      _toast('Unable to open folder: $e');
+    }
+  }
+
+  void _openCustomDriveFolder(DriveItem item) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FolderScreen(
+          folderId: item.id,
+          folderName: item.name,
+          color: AppColors.purple,
+          isOrgMode: true,
+          isAdmin: _isAdmin,
+        ),
+      ),
+    ).then((_) {
+      if (_isCustomOrg) _init();
+    });
   }
 
   void _showFabMenu() {
@@ -183,7 +234,9 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
           decoration: const InputDecoration(hintText: 'Folder name'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel')),
           TextButton(
             onPressed: () async {
               Navigator.pop(context);
@@ -192,6 +245,7 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
               try {
                 await DriveService.createFolder(name, widget.driveFolderId);
                 _toast('Folder "$name" created!');
+                if (_isCustomOrg) await _init();
               } catch (e) {
                 _toast('Error: $e');
               }
@@ -214,20 +268,47 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
   void _showOrgDetails() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (_) => _OrgDetailsSheet(
         orgId: widget.orgId,
         orgName: widget.orgName,
         orgType: widget.orgType,
-        password: _orgPassword ?? '',
-        members: _members,
+        adminEmail: widget.memberEmail,
         isAdmin: _isAdmin,
-        onRefresh: _loadMembers,
+        onApproveRequest: _approveRequest,
+        onRejectRequest: _rejectRequest,
         onRemoveMember: _removeMember,
-        onLeaveOrg: _leaveOrg,
       ),
     );
+  }
+
+  Future<void> _approveRequest(OrgJoinRequest request) async {
+    if (!_isAdmin) return;
+    try {
+      await DriveService.init(email: widget.memberEmail);
+      await OrgService.approveJoinRequest(
+        orgId: widget.orgId,
+        request: request,
+      );
+      _toast('✅ ${request.name} approved and granted Drive access!');
+    } catch (e) {
+      _toast('Approval failed: $e');
+    }
+  }
+
+  Future<void> _rejectRequest(OrgJoinRequest request) async {
+    if (!_isAdmin) return;
+    try {
+      await OrgService.removeJoinRequest(
+        orgId: widget.orgId,
+        email: request.email,
+      );
+      _toast('Request from ${request.name} declined.');
+    } catch (e) {
+      _toast('Error: $e');
+    }
   }
 
   Future<void> _removeMember(String memberEmail) async {
@@ -239,7 +320,9 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
         title: const Text('Remove Member?'),
         content: Text('Remove $memberEmail from organisation?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
             onPressed: () => Navigator.pop(context, true),
@@ -255,7 +338,6 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
           memberEmail: memberEmail,
         );
         _toast('Member removed');
-        _loadMembers();
       } catch (e) {
         _toast('Error: $e');
       }
@@ -270,7 +352,9 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
         title: const Text('Leave Organisation?'),
         content: const Text('You will lose access to all organisation files.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
             onPressed: () => Navigator.pop(context, true),
@@ -280,16 +364,29 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
       ),
     );
     if (confirm == true && mounted) {
+      _kickedOut = true;
+      await OrgService.removeMember(
+        orgId: widget.orgId,
+        memberEmail: widget.memberEmail,
+      );
       await OrgService.clearOrgSession();
+      if (!mounted) return;
       _goBackToWorkspaces();
     }
   }
 
   void _goBackToWorkspaces() {
-    Navigator.pop(context);
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+    }
   }
 
   void _toast(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
       behavior: SnackBarBehavior.floating,
@@ -304,17 +401,29 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     final bgColor = isDark ? AppColors.bgPageDark : AppColors.bgPage;
 
     return PopScope(
-      canPop: true,
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBackToWorkspaces();
+      },
       child: Scaffold(
         backgroundColor: bgColor,
         body: CustomScrollView(
           slivers: [
             _buildAppBar(),
             SliverToBoxAdapter(child: _buildUserHeader()),
+            if (_isAdmin && _pendingRequests.isNotEmpty)
+              SliverToBoxAdapter(child: _buildPendingBanner()),
             SliverToBoxAdapter(child: _buildStatusCard()),
-            if (_storageTotal > 0) SliverToBoxAdapter(child: _buildStorageRow()),
-            const SliverToBoxAdapter(child: SectionHeader(title: 'Document Categories')),
-            _buildFolderGrid(),
+            if (_storageTotal > 0)
+              SliverToBoxAdapter(child: _buildStorageRow()),
+            SliverToBoxAdapter(
+              child: SectionHeader(
+                title: _isCustomOrg
+                    ? 'Organisation Folders'
+                    : 'Document Categories',
+              ),
+            ),
+            _isCustomOrg ? _buildCustomFolderGrid() : _buildFolderGrid(),
             const SliverToBoxAdapter(child: SizedBox(height: 100)),
           ],
         ),
@@ -327,8 +436,11 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     );
   }
 
-  // ── AppBar ─────────────────────────────────────────────────────────────────
   SliverAppBar _buildAppBar() {
+    final typeLabel = widget.orgType.isNotEmpty
+        ? '${widget.orgType[0].toUpperCase()}${widget.orgType.substring(1)} Organisation'
+        : 'Organisation';
+
     return SliverAppBar(
       expandedHeight: 0,
       floating: true,
@@ -347,19 +459,55 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
             color: Colors.white.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: const Icon(Icons.business_rounded, color: Colors.white, size: 16),
+          child:
+              const Icon(Icons.business_rounded, color: Colors.white, size: 16),
         ),
         const SizedBox(width: 10),
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(widget.orgName,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
-          Text('Organisation', style: const TextStyle(fontSize: 10, color: Colors.white60)),
-        ]),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              widget.orgName,
+              style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white),
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(typeLabel,
+                style: const TextStyle(fontSize: 10, color: Colors.white60)),
+          ]),
+        ),
       ]),
       actions: [
-        // Members
+        // Members & Approval Requests button with badge
         IconButton(
-          icon: const Icon(Icons.people_rounded, color: Colors.white),
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(Icons.people_rounded, color: Colors.white),
+              if (_isAdmin && _pendingRequests.isNotEmpty)
+                Positioned(
+                  right: -4,
+                  top: -4,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(
+                      color: AppColors.warning,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '${_pendingRequests.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           onPressed: _showOrgDetails,
         ),
         // Search
@@ -376,10 +524,16 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
         PopupMenuButton<String>(
           icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
           onSelected: (v) {
-            if (v == 'leave') _leaveOrg();
+            if (v == 'about') {
+              Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const AboutUsScreen()));
+            } else if (v == 'leave') {
+              _leaveOrg();
+            }
           },
           itemBuilder: (_) => [
-            // ── Dark mode toggle ─────────────────────────────────────────
             PopupMenuItem(
               enabled: false,
               padding: EdgeInsets.zero,
@@ -388,7 +542,8 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
                   final dark = themeNotifier.value == ThemeMode.dark;
                   return SwitchListTile(
                     dense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
                     secondary: Icon(
                       dark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
                       size: 18,
@@ -396,12 +551,14 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
                     ),
                     title: Text(
                       dark ? 'Dark Mode' : 'Light Mode',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w500),
                     ),
                     value: dark,
-                    activeColor: AppColors.blue,
+                    activeThumbColor: AppColors.blue,
                     onChanged: (val) async {
-                      themeNotifier.value = val ? ThemeMode.dark : ThemeMode.light;
+                      themeNotifier.value =
+                          val ? ThemeMode.dark : ThemeMode.light;
                       await saveTheme(val);
                       setInnerState(() {});
                     },
@@ -410,27 +567,22 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
               ),
             ),
             const PopupMenuDivider(),
-            // ── About Us ─────────────────────────────────────────────────
-            PopupMenuItem(
+            const PopupMenuItem(
               value: 'about',
               child: Row(children: [
-                Icon(Icons.info_outline_rounded, size: 18, color: AppColors.blue),
-                const SizedBox(width: 8),
+                Icon(Icons.info_outline_rounded,
+                    size: 18, color: AppColors.blue),
+                SizedBox(width: 8),
                 Text('About Us'),
               ]),
-              onTap: () {
-                Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AboutUsScreen()));
-              },
             ),
-            // ── Leave Organisation ─────────────────────────────────────────
             const PopupMenuItem(
               value: 'leave',
               child: Row(children: [
                 Icon(Icons.logout_rounded, size: 18, color: AppColors.error),
                 SizedBox(width: 8),
-                Text('Leave Organisation', style: TextStyle(color: AppColors.error)),
+                Text('Leave Organisation',
+                    style: TextStyle(color: AppColors.error)),
               ]),
             ),
           ],
@@ -439,7 +591,46 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     );
   }
 
-  // ── User header ────────────────────────────────────────────────────────────
+  Widget _buildPendingBanner() {
+    return GestureDetector(
+      onTap: _showOrgDetails,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.warning.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.notifications_active_rounded,
+              color: AppColors.warning, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${_pendingRequests.length} Pending Join Request${_pendingRequests.length == 1 ? '' : 's'}',
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.warning),
+                ),
+                const Text(
+                  'Tap to approve or decline document access',
+                  style: TextStyle(fontSize: 11, color: AppColors.textMid),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Icons.arrow_forward_ios_rounded,
+              size: 14, color: AppColors.warning),
+        ]),
+      ),
+    );
+  }
+
   Widget _buildUserHeader() {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -466,7 +657,8 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
             CircleAvatar(
               radius: 24,
               backgroundColor: Colors.white.withValues(alpha: 0.2),
-              child: const Icon(Icons.person_rounded, color: Colors.white, size: 24),
+              child: const Icon(Icons.person_rounded,
+                  color: Colors.white, size: 24),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -474,20 +666,29 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(widget.memberName,
-                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700)),
                     const SizedBox(height: 2),
                     Text(widget.memberEmail,
-                        style: const TextStyle(color: Colors.white70, fontSize: 12), overflow: TextOverflow.ellipsis),
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12),
+                        overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 4),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
                         _isAdmin ? 'Admin' : 'Member',
-                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600),
                       ),
                     ),
                   ]),
@@ -498,8 +699,11 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
             const Divider(color: Colors.white30, height: 1),
             const SizedBox(height: 12),
             const Text(
-              'Organisation Credentials',
-              style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+              'Organisation Share ID',
+              style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
             Container(
@@ -508,51 +712,27 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
                 color: Colors.white.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Column(
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.tag_rounded, color: Colors.white70, size: 16),
-                      const SizedBox(width: 8),
-                      const Text('Org ID:  ', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      Expanded(
-                        child: Text(widget.orgId,
-                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: widget.orgId));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Org ID copied!'),
-                              backgroundColor: AppColors.success,
-                            ),
-                          );
-                        },
-                        child: const Icon(Icons.copy_rounded, color: Colors.white70, size: 16),
-                      ),
-                    ],
+                  const Icon(Icons.tag_rounded,
+                      color: Colors.white70, size: 16),
+                  const SizedBox(width: 8),
+                  const Text('Org ID:  ',
+                      style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  Expanded(
+                    child: Text(widget.orgId,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700)),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Icon(Icons.lock_rounded, color: Colors.white70, size: 16),
-                      const SizedBox(width: 8),
-                      const Text('Password:  ', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      Expanded(
-                        child: Text(
-                            _showPassword ? (_orgPassword ?? '••••••••') : '••••••••',
-                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
-                      ),
-                      GestureDetector(
-                        onTap: () => setState(() => _showPassword = !_showPassword),
-                        child: Icon(
-                          _showPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
-                          color: Colors.white70,
-                          size: 16,
-                        ),
-                      ),
-                    ],
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: widget.orgId));
+                      _toast('Org ID copied!');
+                    },
+                    child: const Icon(Icons.copy_rounded,
+                        color: Colors.white70, size: 16),
                   ),
                 ],
               ),
@@ -563,38 +743,53 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     );
   }
 
-  // ── Status card ────────────────────────────────────────────────────────────
   Widget _buildStatusCard() {
     final isError = _statusMsg.startsWith('✕');
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: isError ? AppColors.error.withValues(alpha: 0.06) : AppColors.success.withValues(alpha: 0.06),
+        color: isError
+            ? AppColors.error.withValues(alpha: 0.06)
+            : AppColors.success.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: isError ? AppColors.error.withValues(alpha: 0.2) : AppColors.success.withValues(alpha: 0.2)),
+        border: Border.all(
+            color: isError
+                ? AppColors.error.withValues(alpha: 0.2)
+                : AppColors.success.withValues(alpha: 0.2)),
       ),
       child: Row(children: [
         if (_initialising)
-          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.blue))
+          const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: AppColors.blue))
         else
-          Icon(isError ? Icons.error_outline_rounded : Icons.cloud_done_rounded,
-              size: 16, color: isError ? AppColors.error : AppColors.success),
+          Icon(
+              isError
+                  ? Icons.error_outline_rounded
+                  : Icons.cloud_done_rounded,
+              size: 16,
+              color: isError ? AppColors.error : AppColors.success),
         const SizedBox(width: 10),
         Expanded(
           child: Text(_statusMsg,
-              style: TextStyle(fontSize: 12, color: isError ? AppColors.error : AppColors.success, fontWeight: FontWeight.w500)),
+              style: TextStyle(
+                  fontSize: 12,
+                  color: isError ? AppColors.error : AppColors.success,
+                  fontWeight: FontWeight.w500)),
         ),
-        if (!_initialising && !isError)
+        if (!_initialising)
           GestureDetector(
             onTap: _init,
-            child: const Icon(Icons.refresh_rounded, size: 16, color: AppColors.textLight),
+            child: const Icon(Icons.refresh_rounded,
+                size: 16, color: AppColors.textLight),
           ),
       ]),
     );
   }
 
-  // ── Storage bar ────────────────────────────────────────────────────────────
   Widget _buildStorageRow() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -602,7 +797,6 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
     );
   }
 
-  // ── Folder grid ────────────────────────────────────────────────────────────
   SliverPadding _buildFolderGrid() {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -623,11 +817,56 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
       ),
     );
   }
+
+  Widget _buildCustomFolderGrid() {
+    if (_customFolders.isEmpty) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Center(
+            child: Text(
+              'No custom folders yet.\nTap + to create a folder or upload files.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: context.textHint, fontSize: 13),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList.separated(
+        itemCount: _customFolders.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (ctx, i) {
+          final item = _customFolders[i];
+          return ListTile(
+            onTap: () => _openCustomDriveFolder(item),
+            tileColor: context.cardBg,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: context.divider),
+            ),
+            leading: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.purple.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.folder_rounded, color: AppColors.purple),
+            ),
+            title: Text(item.name,
+                style: TextStyle(
+                    fontWeight: FontWeight.w600, color: context.textPrimary)),
+            trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+          );
+        },
+      ),
+    );
+  }
 }
 
-// ─────────────────────────────────────────────
-//  FAB MENU SHEET
-// ─────────────────────────────────────────────
 class _FabMenuSheet extends StatelessWidget {
   final VoidCallback onUpload;
   final VoidCallback onCreateFolder;
@@ -722,9 +961,15 @@ class _FabOption extends StatelessWidget {
           ),
           const SizedBox(width: 14),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-              Text(description, style: TextStyle(fontSize: 11, color: AppColors.textLight)),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: context.textPrimary)),
+              Text(description,
+                  style: TextStyle(fontSize: 11, color: context.textHint)),
             ]),
           ),
           Icon(Icons.arrow_forward_ios_rounded, size: 14, color: color),
@@ -735,92 +980,211 @@ class _FabOption extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────
-//  ORG DETAILS SHEET
+//  ORG DETAILS & LIVE APPROVAL REQUESTS SHEET
 // ─────────────────────────────────────────────
-class _OrgDetailsSheet extends StatelessWidget {
+class _OrgDetailsSheet extends StatefulWidget {
   final String orgId;
   final String orgName;
   final String orgType;
-  final String password;
-  final List<OrgMember> members;
+  final String adminEmail;
   final bool isAdmin;
-  final Future<void> Function() onRefresh;
+  final Future<void> Function(OrgJoinRequest) onApproveRequest;
+  final Future<void> Function(OrgJoinRequest) onRejectRequest;
   final Future<void> Function(String) onRemoveMember;
-  final Future<void> Function() onLeaveOrg;
 
   const _OrgDetailsSheet({
     required this.orgId,
     required this.orgName,
     required this.orgType,
-    required this.password,
-    required this.members,
+    required this.adminEmail,
     required this.isAdmin,
-    required this.onRefresh,
+    required this.onApproveRequest,
+    required this.onRejectRequest,
     required this.onRemoveMember,
-    required this.onLeaveOrg,
   });
 
   @override
+  State<_OrgDetailsSheet> createState() => _OrgDetailsSheetState();
+}
+
+class _OrgDetailsSheetState extends State<_OrgDetailsSheet> {
+  final Set<String> _busyEmails = {};
+
+  @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 40,
-          height: 4,
-          decoration: BoxDecoration(
-            color: AppColors.bgDivider,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text(orgName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-        Text(orgType[0].toUpperCase() + orgType.substring(1),
-            style: const TextStyle(fontSize: 12, color: AppColors.textLight)),
-        const SizedBox(height: 20),
-        const Divider(),
-        const SizedBox(height: 12),
-        Row(children: [
-          const Text('Members', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-          const Spacer(),
-          Text('${members.length}',
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.blue)),
-        ]),
-        const SizedBox(height: 12),
-        Flexible(
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: members.length,
-            itemBuilder: (_, i) {
-              final m = members[i];
-              final role = m.role;
-              final isMemberRole = role == 'member';
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: role == 'admin'
-                      ? AppColors.success.withValues(alpha: 0.1)
-                      : AppColors.blue.withValues(alpha: 0.1),
-                  child: Icon(
-                      role == 'admin' ? Icons.admin_panel_settings_rounded : Icons.person_rounded,
-                      size: 16,
-                      color: role == 'admin' ? AppColors.success : AppColors.blue),
+    final typeLabel = widget.orgType.isNotEmpty
+        ? widget.orgType[0].toUpperCase() + widget.orgType.substring(1)
+        : 'Custom';
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: StreamBuilder<Organisation?>(
+          stream: OrgService.orgStream(widget.orgId),
+          builder: (context, snapshot) {
+            final org = snapshot.data;
+            final members = org?.members ?? [];
+            final pending = org?.pendingRequests ?? [];
+
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.bgDivider,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-                title: Text(m.name),
-                subtitle: Text(m.email),
-                trailing: isAdmin && isMemberRole
-                    ? IconButton(
-                        icon: const Icon(Icons.remove_circle_outline, color: AppColors.error, size: 20),
-                        onPressed: () => onRemoveMember(m.email),
-                      )
-                    : null,
-              );
-            },
-          ),
+              ),
+              const SizedBox(height: 16),
+              Text(widget.orgName,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w700)),
+              Text(typeLabel,
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.textLight)),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 12),
+
+              if (widget.isAdmin && pending.isNotEmpty) ...[
+                Row(children: [
+                  const Text('Pending Approval Requests',
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.warning)),
+                  const Spacer(),
+                  Text('${pending.length}',
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.warning)),
+                ]),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: pending.length,
+                    itemBuilder: (_, i) {
+                      final req = pending[i];
+                      final isBusy =
+                          _busyEmails.contains(req.email.toLowerCase());
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(
+                          radius: 18,
+                          backgroundColor:
+                              AppColors.warning.withValues(alpha: 0.12),
+                          child: const Icon(Icons.person_add_alt_1_rounded,
+                              size: 16, color: AppColors.warning),
+                        ),
+                        title: Text(req.name),
+                        subtitle: Text(
+                            '${req.email} • ${req.formattedRequestDate}',
+                            overflow: TextOverflow.ellipsis),
+                        trailing: isBusy
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(
+                                        Icons.check_circle_rounded,
+                                        color: AppColors.success),
+                                    tooltip: 'Approve',
+                                    onPressed: () async {
+                                      setState(() => _busyEmails
+                                          .add(req.email.toLowerCase()));
+                                      await widget.onApproveRequest(req);
+                                      if (mounted) {
+                                        setState(() => _busyEmails
+                                            .remove(req.email.toLowerCase()));
+                                      }
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.cancel_rounded,
+                                        color: AppColors.error),
+                                    tooltip: 'Decline',
+                                    onPressed: () async {
+                                      setState(() => _busyEmails
+                                          .add(req.email.toLowerCase()));
+                                      await widget.onRejectRequest(req);
+                                      if (mounted) {
+                                        setState(() => _busyEmails
+                                            .remove(req.email.toLowerCase()));
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                      );
+                    },
+                  ),
+                ),
+                const Divider(),
+                const SizedBox(height: 12),
+              ],
+
+              Row(children: [
+                const Text('Members',
+                    style:
+                        TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                Text('${members.length}',
+                    style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.blue)),
+              ]),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: members.length,
+                  itemBuilder: (_, i) {
+                    final m = members[i];
+                    final isMemberRole = m.role == 'member';
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        radius: 18,
+                        backgroundColor: m.isAdmin
+                            ? AppColors.success.withValues(alpha: 0.1)
+                            : AppColors.blue.withValues(alpha: 0.1),
+                        child: Icon(
+                            m.isAdmin
+                                ? Icons.admin_panel_settings_rounded
+                                : Icons.person_rounded,
+                            size: 16,
+                            color: m.isAdmin
+                                ? AppColors.success
+                                : AppColors.blue),
+                      ),
+                      title: Text(m.name),
+                      subtitle: Text(m.email),
+                      trailing: widget.isAdmin && isMemberRole
+                          ? IconButton(
+                              icon: const Icon(Icons.remove_circle_outline,
+                                  color: AppColors.error, size: 20),
+                              onPressed: () => widget.onRemoveMember(m.email),
+                            )
+                          : null,
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+            ]);
+          },
         ),
-        const SizedBox(height: 20),
-      ]),
+      ),
     );
   }
 }

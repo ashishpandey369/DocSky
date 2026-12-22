@@ -102,8 +102,8 @@ flutterfire configure
 Make sure you have these files in your project:
 - `android/key.properties` - with these contents:
   ```properties
-  storePassword=86672.Ashish
-  keyPassword=86672.Ashish
+  storePassword=<your-store-password>
+  keyPassword=<your-key-password>
   keyAlias=upload
   storeFile=app/upload-keystore.jks
   ```

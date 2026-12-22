@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
@@ -168,10 +169,10 @@ class _FolderScreenState extends State<FolderScreen> {
         final link = await DriveService.makePublic(item.id);
         links.add('• ${item.name}\n  $link');
       }
-      await Share.share(
-        'DocVault — Shared ${items.length} items:\n\n${links.join('\n\n')}',
-        subject: 'DocVault: ${items.length} shared items',
-      );
+      await SharePlus.instance.share(ShareParams(
+        text: 'DocSky — Shared ${items.length} items:\n\n${links.join('\n\n')}',
+        subject: 'DocSky: ${items.length} shared items',
+      ));
     } catch (e) {
       _toast('Error sharing: $e');
     }
@@ -199,18 +200,17 @@ class _FolderScreenState extends State<FolderScreen> {
 
   // ── Multi zip download ─────────────────────────────────────────────────────
   Future<void> _multiZipDownload(List<DriveItem> items) async {
-    _toast('Preparing zip for ${items.length} items…');
-    int success = 0;
-    for (final item in items) {
-      try {
-        await DriveService.downloadFolderAsZip(item);
-        success++;
-      } catch (_) {
-        continue;
-      }
+    _toast('Creating zip for ${items.length} items…');
+    try {
+      final zipPath = await DriveService.downloadItemsAsZip(
+        items,
+        zipName: '${widget.folderName}_bundle',
+      );
+      _toast('✅ Zip saved: $zipPath');
+      _exitSelectMode();
+    } catch (e) {
+      _toast('Zip error: $e');
     }
-    _toast('✅ $success items zipped and saved!');
-    _exitSelectMode();
   }
 
   // ── Multi delete ───────────────────────────────────────────────────────────
@@ -718,10 +718,10 @@ class _SelectableTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected
               ? AppColors.blue.withValues(alpha: 0.08)
-              : AppColors.bgCard,
+              : context.cardBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: selected ? AppColors.blue : AppColors.bgDivider,
+            color: selected ? AppColors.blue : context.divider,
             width: selected ? 1.5 : 1,
           ),
         ),
@@ -766,7 +766,7 @@ class _SelectableTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
-                      color: selected ? AppColors.blue : AppColors.textDark,
+                      color: selected ? AppColors.blue : context.textPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis),
@@ -1001,11 +1001,11 @@ class _FabMenuSheet extends StatelessWidget {
                 color: AppColors.bgDivider,
                 borderRadius: BorderRadius.circular(2))),
         const SizedBox(height: 20),
-        const Text('What would you like to do?',
+        Text('What would you like to do?',
             style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
-                color: AppColors.textDark)),
+                color: context.textPrimary)),
         const SizedBox(height: 20),
         _FabOption(
             icon: Icons.upload_file_rounded,
@@ -1073,13 +1073,13 @@ class _FabOption extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(label,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.textDark)),
+                        color: context.textPrimary)),
                 Text(description,
-                    style: const TextStyle(
-                        fontSize: 12, color: AppColors.textLight)),
+                    style: TextStyle(
+                        fontSize: 12, color: context.textHint)),
               ])),
           Icon(Icons.arrow_forward_ios_rounded, size: 14, color: color),
         ]),
@@ -1108,8 +1108,10 @@ class _ShareSheetState extends State<_ShareSheet> {
       final link = await DriveService.makePublic(widget.item.id);
       if (!mounted) return;
       Navigator.pop(context);
-      await Share.share('${widget.item.name}\n\n$link',
-          subject: 'DocVault: ${widget.item.name}');
+      await SharePlus.instance.share(ShareParams(
+        text: '${widget.item.name}\n\n$link',
+        subject: 'DocSky: ${widget.item.name}',
+      ));
     } catch (e) {
       setState(() => _loading = false);
       _toast('Error: $e');
@@ -1124,23 +1126,6 @@ class _ShareSheetState extends State<_ShareSheet> {
       if (!mounted) return;
       Navigator.pop(context);
       _toast('Link copied!');
-    } catch (e) {
-      setState(() => _loading = false);
-      _toast('Error: $e');
-    }
-  }
-
-  Future<void> _shareDeepLink() async {
-    setState(() => _loading = true);
-    try {
-      await DriveService.makePublic(widget.item.id);
-      final deepLink = DriveService.getDeepLink(widget.item);
-      if (!mounted) return;
-      Navigator.pop(context);
-      await Share.share(
-        'Open "${widget.item.name}" in DocVault app:\n\n$deepLink\n\n(Download DocVault if not installed)',
-        subject: 'DocVault: ${widget.item.name}',
-      );
     } catch (e) {
       setState(() => _loading = false);
       _toast('Error: $e');
@@ -1223,11 +1208,6 @@ class _ShareSheetState extends State<_ShareSheet> {
               label: 'Share via apps',
               color: AppColors.teal,
               onTap: _shareViaLink),
-          _SheetTile(
-              icon: Icons.phonelink_rounded,
-              label: 'Share — Open in DocVault app',
-              color: AppColors.navy,
-              onTap: _shareDeepLink),
           _SheetTile(
               icon: Icons.email_rounded,
               label: 'Share with email',
@@ -1349,10 +1329,10 @@ class _SheetTile extends StatelessWidget {
         child: Icon(icon, color: color, size: 20),
       ),
       title: Text(label,
-          style: const TextStyle(
+          style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w500,
-              color: AppColors.textDark)),
+              color: context.textPrimary)),
     );
   }
 }
@@ -1382,30 +1362,31 @@ class _NotepadScreenState extends State<NotepadScreen> {
       return;
     }
     setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
     try {
       final content = '# $title\n\n$body';
       await DriveService.uploadBytes(
         fileName: '$title.txt',
         mimeType: 'text/plain',
-        bytes: content.codeUnits,
+        bytes: utf8.encode(content),
         parentFolderId: widget.parentFolderId,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
             const SnackBar(content: Text('✅ Note saved to Drive!')));
-        Navigator.pop(context);
+        navigator.pop();
       }
     } catch (e) {
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Error saving: $e')));
+      if (mounted) setState(() => _saving = false);
+      messenger.showSnackBar(SnackBar(content: Text('Error saving: $e')));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.navy,
         leading: const BackButton(color: Colors.white),
@@ -1432,10 +1413,10 @@ class _NotepadScreenState extends State<NotepadScreen> {
         child: Column(children: [
           TextField(
             controller: _titleCtrl,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
-                color: AppColors.textDark),
+                color: context.textPrimary),
             decoration: const InputDecoration(
               hintText: 'Note title…',
               border: InputBorder.none,
@@ -1450,8 +1431,8 @@ class _NotepadScreenState extends State<NotepadScreen> {
               controller: _bodyCtrl,
               maxLines: null,
               expands: true,
-              style: const TextStyle(
-                  fontSize: 15, color: AppColors.textMid, height: 1.6),
+              style: TextStyle(
+                  fontSize: 15, color: context.textSecond, height: 1.6),
               decoration: const InputDecoration(
                 hintText: 'Start writing your note…',
                 border: InputBorder.none,

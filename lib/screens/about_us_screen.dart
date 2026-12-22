@@ -136,7 +136,7 @@ class AboutUsScreen extends StatelessWidget {
                   body:
                     'We are a group of engineering students who believe '
                     'that technology is best when it solves real problems. '
-                    'DocVault was born out of our own struggles managing '
+                    'DocSky was born out of our own struggles managing '
                     'AICTE documents and personal records. We tried existing '
                     'apps but they were either too basic or missing the '
                     'features we needed — so we built our own.',
@@ -218,7 +218,7 @@ class AboutUsScreen extends StatelessWidget {
                             color: AppColors.blue)),
                     const SizedBox(height: 10),
                     Text(
-                      'Engineering student and lead developer behind DocVault. '
+                      'Engineering student and lead developer behind DocSky. '
                       'From using existing apps to realising they didn\'t meet '
                       'our needs, I took the initiative to build something '
                       'better. This app reflects my coding journey and our '

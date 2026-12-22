@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/drive_service.dart';
 import '../theme/app_theme.dart';
 import 'org_home_screen.dart';
+import 'org_pending_screen.dart';
 import 'create_org_screen.dart';
 import 'org_login_screen.dart';
 import 'login_screen.dart';
@@ -21,11 +22,14 @@ class OfficialWorkspaceListScreen extends StatefulWidget {
   });
 
   @override
-  State<OfficialWorkspaceListScreen> createState() => _OfficialWorkspaceListScreenState();
+  State<OfficialWorkspaceListScreen> createState() =>
+      _OfficialWorkspaceListScreenState();
 }
 
-class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScreen> {
+class _OfficialWorkspaceListScreenState
+    extends State<OfficialWorkspaceListScreen> {
   List<Organisation> _organisations = [];
+  List<Organisation> _pendingOrganisations = [];
   bool _loading = true;
   bool _initializing = true;
 
@@ -59,9 +63,15 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
   Future<void> _loadOrganisations() async {
     setState(() => _loading = true);
     try {
-      final orgs = await OrgService.getUserOrganisations(widget.user.email);
+      final results = await Future.wait([
+        OrgService.getUserOrganisations(widget.user.email),
+        OrgService.getUserPendingOrganisations(widget.user.email),
+      ]);
       if (mounted) {
-        setState(() => _organisations = orgs);
+        setState(() {
+          _organisations = results[0];
+          _pendingOrganisations = results[1];
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -105,7 +115,23 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
           driveFolderId: org.driveFolderId,
         ),
       ),
-    );
+    ).then((_) => _loadOrganisations());
+  }
+
+  void _openPendingOrganisation(Organisation org) {
+    final req = org.pendingRequestByEmail(widget.user.email);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => OrgPendingScreen(
+          orgId: org.orgId,
+          orgName: org.orgName,
+          orgType: org.orgType,
+          memberEmail: widget.user.email,
+          memberName: req?.name ?? widget.user.name,
+        ),
+      ),
+    ).then((_) => _loadOrganisations());
   }
 
   Future<void> _signOut() async {
@@ -113,7 +139,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Logout Official Workspace?'),
-        content: const Text('Are you sure you want to log out from official workspace?'),
+        content: const Text(
+            'Are you sure you want to log out from official workspace?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -127,10 +154,10 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
       ),
     );
     if (confirm == true && mounted) {
+      final navigator = Navigator.of(context);
       await AuthService.signOut(widget.user.mode);
       if (mounted) {
-        Navigator.pushAndRemoveUntil(
-          context,
+        navigator.pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const LoginScreen()),
           (route) => false,
         );
@@ -167,7 +194,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
       ),
       drawer: const AppDrawer(),
       body: _initializing
-          ? const Center(child: CircularProgressIndicator(color: AppColors.blue))
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.blue))
           : RefreshIndicator(
               onRefresh: _loadOrganisations,
               child: CustomScrollView(
@@ -194,7 +222,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                             onTap: () {
                               Navigator.push(
                                 context,
-                                MaterialPageRoute(builder: (_) => const OrgLoginScreen()),
+                                MaterialPageRoute(
+                                    builder: (_) => const OrgLoginScreen()),
                               ).then((_) => _loadOrganisations());
                             },
                           ),
@@ -207,21 +236,34 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                             onTap: () {
                               Navigator.push(
                                 context,
-                                MaterialPageRoute(builder: (_) => const CreateOrgScreen()),
+                                MaterialPageRoute(
+                                    builder: (_) => const CreateOrgScreen()),
                               ).then((_) => _loadOrganisations());
                             },
                           ),
+                          if (_pendingOrganisations.isNotEmpty) ...[
+                            const SizedBox(height: 24),
+                            _buildSectionLabel('Pending Approval'),
+                            const SizedBox(height: 10),
+                            for (final pendingOrg in _pendingOrganisations) ...[
+                              _buildPendingOrgCard(pendingOrg),
+                              const SizedBox(height: 10),
+                            ],
+                          ],
                           const SizedBox(height: 24),
                           _buildSectionLabel('Your Organisations'),
+                          const SizedBox(height: 10),
                         ],
                       ),
                     ),
                   ),
                   _loading
                       ? const SliverToBoxAdapter(
-                          child: Center(child: Padding(
+                          child: Center(
+                              child: Padding(
                             padding: EdgeInsets.all(32),
-                            child: CircularProgressIndicator(color: AppColors.blue),
+                            child: CircularProgressIndicator(
+                                color: AppColors.blue),
                           )),
                         )
                       : _organisations.isEmpty
@@ -232,16 +274,20 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                                   child: Text(
                                     'No organisations yet\nCreate or join one to get started!',
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(color: AppColors.textLight, fontSize: 14),
+                                    style: TextStyle(
+                                        color: AppColors.textLight,
+                                        fontSize: 14),
                                   ),
                                 ),
                               ),
                             )
                           : SliverPadding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
                               sliver: SliverList.separated(
                                 itemCount: _organisations.length,
-                                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 12),
                                 itemBuilder: (context, index) {
                                   final org = _organisations[index];
                                   return _buildOrgCard(org);
@@ -349,11 +395,60 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.textLight)),
+                Text(subtitle,
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.textLight)),
               ],
             ),
           ),
-          const Icon(Icons.arrow_forward_ios_rounded, color: AppColors.textLight, size: 16),
+          const Icon(Icons.arrow_forward_ios_rounded,
+              color: AppColors.textLight, size: 16),
+        ]),
+      ),
+    );
+  }
+
+  Widget _buildPendingOrgCard(Organisation org) {
+    return GestureDetector(
+      onTap: () => _openPendingOrganisation(org),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.warning.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
+        ),
+        child: Row(children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.warning.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.hourglass_top_rounded,
+                color: AppColors.warning, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  org.orgName,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 14),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Waiting for admin approval',
+                  style: TextStyle(fontSize: 11, color: AppColors.warning),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Icons.arrow_forward_ios_rounded,
+              color: AppColors.warning, size: 14),
         ]),
       ),
     );
@@ -363,12 +458,16 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
     try {
       final link = await DriveService.getShareableLink(org.driveFolderId);
       if (mounted) {
-        Share.share('Check out the "${org.orgName}" organisation on DocVault: $link');
+        await SharePlus.instance.share(ShareParams(
+          text:
+              'Check out the "${org.orgName}" organisation on DocSky: $link',
+          subject: 'DocSky: ${org.orgName}',
+        ));
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Error sharing: ${e.toString()}'),
+          content: Text('Error sharing: $e'),
           backgroundColor: AppColors.error,
         ));
       }
@@ -376,8 +475,6 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
   }
 
   Future<void> _showOrganisationMenu(Organisation org) async {
-    final member = org.memberByEmail(widget.user.email);
-    final isAdmin = member?.role == 'admin';
     await showModalBottomSheet(
       context: context,
       builder: (context) => SafeArea(
@@ -410,6 +507,9 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
     final member = org.memberByEmail(widget.user.email);
     final isAdmin = member?.role == 'admin';
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final typeName = org.orgType.isNotEmpty
+        ? org.orgType[0].toUpperCase() + org.orgType.substring(1)
+        : 'Custom';
 
     IconData getIconForType(String type) {
       switch (type) {
@@ -431,7 +531,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
         decoration: BoxDecoration(
           color: isDark ? AppColors.bgCardDark : Colors.white,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: isDark ? AppColors.bgDividerDark : AppColors.bgDivider),
+          border: Border.all(
+              color: isDark ? AppColors.bgDividerDark : AppColors.bgDivider),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -440,7 +541,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
               height: 4,
               decoration: BoxDecoration(
                 color: org.orgType.orgTypeColor,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(14)),
               ),
             ),
             Padding(
@@ -452,7 +554,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                     color: org.orgType.orgTypeColor.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(getIconForType(org.orgType), color: org.orgType.orgTypeColor, size: 22),
+                  child: Icon(getIconForType(org.orgType),
+                      color: org.orgType.orgTypeColor, size: 22),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -461,7 +564,8 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                     children: [
                       Text(
                         org.orgName,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 14),
                         overflow: TextOverflow.ellipsis,
                         maxLines: 1,
                       ),
@@ -469,11 +573,13 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                       Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
                             decoration: BoxDecoration(
                               color: isAdmin
                                   ? AppColors.success.withValues(alpha: 0.12)
-                                  : org.orgType.orgTypeColor.withValues(alpha: 0.12),
+                                  : org.orgType.orgTypeColor
+                                      .withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -481,15 +587,17 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
-                                color: isAdmin ? AppColors.success : org.orgType.orgTypeColor,
+                                color: isAdmin
+                                    ? AppColors.success
+                                    : org.orgType.orgTypeColor,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              org.orgType[0].toUpperCase() + org.orgType.substring(1),
-                              style: TextStyle(
+                              typeName,
+                              style: const TextStyle(
                                 fontSize: 11,
                                 color: AppColors.textLight,
                               ),
@@ -497,13 +605,34 @@ class _OfficialWorkspaceListScreenState extends State<OfficialWorkspaceListScree
                               maxLines: 1,
                             ),
                           ),
+                          if (isAdmin && org.pendingRequests.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color:
+                                    AppColors.warning.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '${org.pendingRequests.length} pending',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.warning,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                Icon(Icons.arrow_forward_ios_rounded, color: AppColors.textLight, size: 14),
+                const Icon(Icons.arrow_forward_ios_rounded,
+                    color: AppColors.textLight, size: 14),
               ]),
             ),
           ],

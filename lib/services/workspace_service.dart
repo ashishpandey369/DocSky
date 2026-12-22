@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 
@@ -6,38 +7,44 @@ class WorkspaceService {
 
   static Future<List<PersonalWorkspace>> getWorkspaces(String userEmail) async {
     final prefs = await SharedPreferences.getInstance();
-    final key = _prefix + userEmail;
-    final List<String>? data = prefs.getStringList(key);
+    final key = _prefix + userEmail.toLowerCase();
+    // Support legacy non-lowercased key if present
+    final List<String>? data =
+        prefs.getStringList(key) ?? prefs.getStringList(_prefix + userEmail);
     if (data == null) return [];
-    return data.map((jsonStr) {
-      final map = _decode(jsonStr);
+    return data.map((raw) {
+      final map = _decode(raw);
       return PersonalWorkspace.fromMap(map);
     }).toList();
   }
 
-  static Future<void> addWorkspace(String userEmail, PersonalWorkspace workspace) async {
+  static Future<void> addWorkspace(
+      String userEmail, PersonalWorkspace workspace) async {
     final prefs = await SharedPreferences.getInstance();
-    final key = _prefix + userEmail;
+    final key = _prefix + userEmail.toLowerCase();
     final List<PersonalWorkspace> workspaces = await getWorkspaces(userEmail);
     workspaces.add(workspace);
-    final List<String> data = workspaces.map((w) => _encode(w.toMap())).toList();
+    final List<String> data =
+        workspaces.map((w) => jsonEncode(w.toMap())).toList();
     await prefs.setStringList(key, data);
   }
 
-  static Future<void> removeWorkspace(String userEmail, String workspaceId) async {
+  static Future<void> removeWorkspace(
+      String userEmail, String workspaceId) async {
     final prefs = await SharedPreferences.getInstance();
-    final key = _prefix + userEmail;
+    final key = _prefix + userEmail.toLowerCase();
     final List<PersonalWorkspace> workspaces = await getWorkspaces(userEmail);
     workspaces.removeWhere((w) => w.id == workspaceId);
-    final List<String> data = workspaces.map((w) => _encode(w.toMap())).toList();
+    final List<String> data =
+        workspaces.map((w) => jsonEncode(w.toMap())).toList();
     await prefs.setStringList(key, data);
-  }
-
-  static String _encode(Map<String, dynamic> map) {
-    return map.entries.map((e) => '${e.key}=${Uri.encodeComponent(e.value.toString())}').join('&');
   }
 
   static Map<String, dynamic> _decode(String str) {
+    if (str.trimLeft().startsWith('{')) {
+      return Map<String, dynamic>.from(jsonDecode(str) as Map);
+    }
+    // Legacy key=value&... format fallback
     final Map<String, dynamic> map = {};
     final parts = str.split('&');
     for (final part in parts) {

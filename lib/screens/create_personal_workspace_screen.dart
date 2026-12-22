@@ -64,8 +64,8 @@ class _CreatePersonalWorkspaceScreenState
 
       if (!mounted) return;
 
-      // Navigate to HomeScreen with workspace details
-      Navigator.of(context).pushAndRemoveUntil(
+      // Navigate to HomeScreen while keeping workspace list in back stack
+      Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => HomeScreen(
             user: widget.user.copyWith(
@@ -74,7 +74,6 @@ class _CreatePersonalWorkspaceScreenState
             ),
           ),
         ),
-        (route) => route.isFirst,
       );
     } catch (e) {
       setState(() => _loading = false);
@@ -119,11 +118,11 @@ class _CreatePersonalWorkspaceScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Workspace Name',
+                    Text('Workspace Name',
                         style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.navy)),
+                            color: isDark ? Colors.white : AppColors.navy)),
                     const SizedBox(height: 6),
                     const Text(
                         'This will be the name of your root folder in Google Drive.',
@@ -206,10 +205,10 @@ class _SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       label,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w700,
-        color: AppColors.textDark,
+        color: context.textPrimary,
       ),
     );
   }

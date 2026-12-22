@@ -33,9 +33,9 @@ class AppDrawer extends StatelessWidget {
 
   void _shareApp() {
     SharePlus.instance.share(ShareParams(
-      text: 'Check out DocVault - Document Management App!\n'
-          'https://play.google.com/store/apps/details?id=com.your.package',
-      subject: 'DocVault App',
+      text: 'Check out DocSky - Document Management App!\n'
+          'https://play.google.com/store/apps/details?id=com.aicte.docvault',
+      subject: 'DocSky App',
     ));
   }
 
@@ -77,7 +77,7 @@ class AppDrawer extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'DocVault',
+                  'DocSky',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 24,
@@ -163,7 +163,7 @@ class AppDrawer extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Text(
-              'App Version: 1.0.0',
+              'App Version: 3.6.9',
               style: TextStyle(fontSize: 12, color: AppColors.textLight),
             ),
           ),
