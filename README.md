@@ -23,6 +23,7 @@ DocSky helps users organize, store, search, preview, zip, and share important do
 
 - **Privacy Policy:** [docs/privacy.html](docs/privacy.html) ([Live Page](https://ashishpandey369.github.io/DocSky/docs/privacy.html))
 - **Developer:** Ashish Pandey
+- **Portfolio & Contact:** [ashishpandey369.github.io/My_Portfolio](https://ashishpandey369.github.io/My_Portfolio/)
 - **Email:** arindia.in@gmail.com
 - **Phone:** +91 8667298507
 

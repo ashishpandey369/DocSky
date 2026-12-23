@@ -91,13 +91,12 @@ class _LoginScreenState extends State<LoginScreen>
         }
 
         // Case 2: App was killed — cache gone but prefs saved
-        // Try silent sign-in first (no popup shown to user)
+        // Try silent sign-in first (no popup shown to user), then navigate immediately
+        // so the destination screen initializes Drive without double-waiting here.
         final silentOk =
             await AuthService.signInSilentlyForEmail(savedUser.email);
 
         if (silentOk) {
-          // Silent worked — init Drive quietly
-          await DriveService.init(email: savedUser.email);
           if (mounted) {
             setState(() {
               if (isOfficial) {
@@ -111,8 +110,7 @@ class _LoginScreenState extends State<LoginScreen>
           return;
         }
 
-        // Case 3: Silent failed — need to show Google picker once
-        // But tell user why
+        // Case 3: Silent failed — prompt Google account picker once
         final fresh = await AuthService.forceSignIn(savedUser.email, mode);
         if (fresh == null) {
           if (mounted) {
@@ -126,7 +124,6 @@ class _LoginScreenState extends State<LoginScreen>
           }
           return;
         }
-        await DriveService.init(email: fresh.email);
         if (mounted) {
           setState(() {
             if (isOfficial) {
@@ -152,7 +149,6 @@ class _LoginScreenState extends State<LoginScreen>
           }
           return;
         }
-        await DriveService.init(email: user.email);
         if (mounted) {
           setState(() {
             if (isOfficial) {
@@ -173,7 +169,7 @@ class _LoginScreenState extends State<LoginScreen>
             _loadingPersonal = false;
           }
         });
-        _showError('Connection failed: ${e.toString().split('\n').first}');
+        _showError(e.toString().replaceAll('Exception: ', ''));
       }
     }
   }

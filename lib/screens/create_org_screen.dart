@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../models/organisation.dart';
@@ -6,6 +7,7 @@ import '../services/drive_service.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import 'org_home_screen.dart';
+import 'org_login_screen.dart';
 
 class CreateOrgScreen extends StatefulWidget {
   const CreateOrgScreen({super.key});
@@ -31,9 +33,43 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
   GoogleSignInAccount? _googleAccount;
 
   int _currentStep = 0;
+  Timer? _checkDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreGoogleSession();
+  }
+
+  Future<void> _restoreGoogleSession() async {
+    final existing = AuthService.currentAccount;
+    if (existing != null) {
+      if (_nameCtrl.text.trim().isEmpty && existing.displayName != null) {
+        _nameCtrl.text = existing.displayName!;
+      }
+      setState(() {
+        _googleAccount = existing;
+        _currentStep = 1;
+      });
+      return;
+    }
+    try {
+      final silent = await AuthService.instance.signInSilently();
+      if (mounted && silent != null) {
+        if (_nameCtrl.text.trim().isEmpty && silent.displayName != null) {
+          _nameCtrl.text = silent.displayName!;
+        }
+        setState(() {
+          _googleAccount = silent;
+          _currentStep = 1;
+        });
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
+    _checkDebounce?.cancel();
     _nameCtrl.dispose();
     _orgNameCtrl.dispose();
     _passwordCtrl.dispose();
@@ -42,60 +78,62 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
   }
 
   // ── Step 1 — Google Sign-In ────────────────────────────────────────────────
-  Future<void> _signInWithGoogle() async {
+  Future<void> _signInWithGoogle({bool forcePicker = false}) async {
     setState(() => _loading = true);
     try {
-      await AuthService.instance.signOut();
-      final account = await AuthService.instance.signIn();
+      final account = await AuthService.ensureGoogleAccount(
+        forceAccountPicker: forcePicker,
+      );
+      if (!mounted) return;
       if (account == null) {
-        if (mounted) setState(() => _loading = false);
+        setState(() => _loading = false);
         return;
       }
       if (_nameCtrl.text.trim().isEmpty && account.displayName != null) {
         _nameCtrl.text = account.displayName!;
       }
-      if (mounted) {
-        setState(() {
-          _googleAccount = account;
-          _loading = false;
-          _currentStep = 1;
-        });
-      }
-    } catch (_) {
+      setState(() {
+        _googleAccount = account;
+        _loading = false;
+        _currentStep = 1;
+      });
+    } catch (e) {
       if (mounted) {
         setState(() => _loading = false);
-        _showError('Sign-in failed. Try again.');
+        _showError(e.toString().replaceAll('Exception: ', ''));
       }
     }
   }
 
-  // ── Check Org ID availability ──────────────────────────────────────────────
-  Future<void> _checkOrgId(String orgName) async {
+  // ── Check Org ID availability (debounced) ──────────────────────────────────
+  void _scheduleOrgIdCheck(String orgName) {
+    _checkDebounce?.cancel();
     final id = OrgService.generateOrgId(orgName);
-
     setState(() {
       _generatedOrgId = id;
-      _checkingId = true;
       _orgIdAvailable = null;
+      _checkingId = id.isNotEmpty && orgName.trim().length >= 3;
     });
 
-    if (id.isEmpty) {
-      setState(() {
-        _checkingId = false;
-        _orgIdAvailable = null;
-      });
+    if (id.isEmpty || orgName.trim().length < 3) {
       return;
     }
 
+    _checkDebounce = Timer(const Duration(milliseconds: 350), () {
+      _checkOrgId(orgName, id);
+    });
+  }
+
+  Future<void> _checkOrgId(String orgName, String expectedId) async {
     try {
-      final exists = await OrgService.orgIdExists(id);
-      if (!mounted) return;
+      final exists = await OrgService.orgIdExists(expectedId);
+      if (!mounted || _generatedOrgId != expectedId) return;
       setState(() {
         _orgIdAvailable = !exists;
         _checkingId = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || _generatedOrgId != expectedId) return;
       setState(() {
         _checkingId = false;
         _orgIdAvailable = false;
@@ -330,6 +368,16 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
                   fontWeight: FontWeight.w600),
             ),
           ),
+          TextButton(
+            onPressed: () => _signInWithGoogle(forcePicker: true),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.success,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('Switch', style: TextStyle(fontSize: 12)),
+          ),
         ]),
       ),
 
@@ -359,9 +407,7 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
           prefixIcon:
               Icon(Icons.business_rounded, color: AppColors.textLight, size: 20),
         ),
-        onChanged: (v) {
-          if (v.trim().length >= 3) _checkOrgId(v.trim());
-        },
+        onChanged: _scheduleOrgIdCheck,
         validator: (v) =>
             v == null || v.trim().isEmpty ? 'Enter organisation name' : null,
       ),
@@ -407,9 +453,34 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
             if (_orgIdAvailable == true)
               const Text('✅ Available — share this ID with your members',
                   style: TextStyle(fontSize: 11, color: AppColors.success))
-            else if (_orgIdAvailable == false)
+            else if (_orgIdAvailable == false) ...[
               const Text('❌ Already taken — try a different name',
-                  style: TextStyle(fontSize: 11, color: AppColors.error))
+                  style: TextStyle(fontSize: 11, color: AppColors.error)),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            OrgLoginScreen(initialOrgId: _generatedOrgId),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.login_rounded, size: 15),
+                  label: const Text(
+                    'Already exists? Open or Join this Org',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
+            ]
             else
               const Text(
                   '💡 This will be your unique Org ID to share with members',

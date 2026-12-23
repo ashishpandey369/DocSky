@@ -275,6 +275,34 @@ class OrgService {
     });
   }
 
+  // ── Admin resets or changes the Organisation password ──────────────────────
+  static Future<void> resetOrgPassword({
+    required String orgId,
+    required String adminEmail,
+    required String newPassword,
+  }) async {
+    final docRef = _db.collection(_collection).doc(orgId);
+    final doc = await docRef.get();
+    if (!doc.exists || doc.data() == null) {
+      throw Exception('Organisation "$orgId" does not exist.');
+    }
+
+    final org = Organisation.fromMap(Map<String, dynamic>.from(doc.data()!));
+    final lower = adminEmail.toLowerCase();
+    final member = org.memberByEmail(adminEmail);
+    final isAdmin =
+        (member != null && member.isAdmin) || org.createdBy.toLowerCase() == lower;
+
+    if (!isAdmin) {
+      throw Exception(
+          'Only an admin (${org.createdBy}) can reset the password for "${org.orgName}".');
+    }
+
+    await docRef.update({
+      'passwordHash': _hashPasswordSalted(newPassword),
+    });
+  }
+
   // ── Save org session to SharedPreferences ─────────────────────────────────
   static Future<void> saveOrgSession({
     required String orgId,

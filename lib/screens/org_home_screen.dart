@@ -530,6 +530,8 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
                   context,
                   MaterialPageRoute(
                       builder: (_) => const TrashScreen()));
+            } else if (v == 'reset_password') {
+              _showResetPasswordDialog();
             } else if (v == 'about') {
               Navigator.push(
                   context,
@@ -582,6 +584,16 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
                 Text('Trash'),
               ]),
             ),
+            if (_isAdmin)
+              const PopupMenuItem(
+                value: 'reset_password',
+                child: Row(children: [
+                  Icon(Icons.lock_reset_rounded,
+                      size: 18, color: AppColors.blue),
+                  SizedBox(width: 8),
+                  Text('Reset Org Password'),
+                ]),
+              ),
             const PopupMenuItem(
               value: 'about',
               child: Row(children: [
@@ -604,6 +616,97 @@ class _OrgHomeScreenState extends State<OrgHomeScreen> {
         ),
       ],
     );
+  }
+
+  Future<void> _showResetPasswordDialog() async {
+    if (!_isAdmin) return;
+    final newPassCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    bool obscure = true;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Reset Org Password'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: newPassCtrl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: 'New Password',
+                    suffixIcon: IconButton(
+                      icon: Icon(obscure
+                          ? Icons.visibility_rounded
+                          : Icons.visibility_off_rounded),
+                      onPressed: () =>
+                          setDialogState(() => obscure = !obscure),
+                    ),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.isEmpty) return 'Enter a new password';
+                    if (v.length < 6) return 'Minimum 6 characters';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: confirmCtrl,
+                  obscureText: obscure,
+                  decoration:
+                      const InputDecoration(labelText: 'Confirm Password'),
+                  validator: (v) =>
+                      v != newPassCtrl.text ? 'Passwords do not match' : null,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                try {
+                  await OrgService.resetOrgPassword(
+                    orgId: widget.orgId,
+                    adminEmail: widget.memberEmail,
+                    newPassword: newPassCtrl.text,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                      content: Text(e.toString().replaceAll('Exception: ', '')),
+                      backgroundColor: AppColors.error,
+                    ));
+                  }
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Organisation password updated.'),
+        backgroundColor: AppColors.success,
+      ));
+    }
+    newPassCtrl.dispose();
+    confirmCtrl.dispose();
   }
 
   Widget _buildPendingBanner() {

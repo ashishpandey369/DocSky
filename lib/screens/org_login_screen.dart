@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-import '../models/models.dart';
+import '../models/organisation.dart';
 import '../services/auth_service.dart';
 import '../services/drive_service.dart';
 import '../services/org_service.dart';
@@ -9,7 +9,9 @@ import 'org_home_screen.dart';
 import 'org_pending_screen.dart';
 
 class OrgLoginScreen extends StatefulWidget {
-  const OrgLoginScreen({super.key});
+  final String? initialOrgId;
+
+  const OrgLoginScreen({super.key, this.initialOrgId});
 
   @override
   State<OrgLoginScreen> createState() => _OrgLoginScreenState();
@@ -23,7 +25,20 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
 
   bool _showPassword = false;
   bool _loading = false;
+  bool _loadingExistingOrgs = false;
+  String _loadingMsg = 'Verifying organisation…';
   GoogleSignInAccount? _googleAccount;
+  List<Organisation> _myOrgs = [];
+  List<Organisation> _myPendingOrgs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialOrgId != null && widget.initialOrgId!.isNotEmpty) {
+      _orgIdCtrl.text = widget.initialOrgId!;
+    }
+    _restoreGoogleSession();
+  }
 
   @override
   void dispose() {
@@ -33,31 +48,133 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
     super.dispose();
   }
 
-  // ── Step 1: Google Sign-In ─────────────────────────────────────────────────
-  Future<void> _signInWithGoogle() async {
-    setState(() => _loading = true);
+  Future<void> _restoreGoogleSession() async {
+    final existing = AuthService.currentAccount;
+    if (existing != null) {
+      _onAccountReady(existing);
+      return;
+    }
     try {
-      await AuthService.signIn(AppMode.official);
-      final account = AuthService.currentAccount;
-      if (account == null) {
-        if (mounted) setState(() => _loading = false);
-        return;
+      final silent = await AuthService.instance.signInSilently();
+      if (mounted && silent != null) {
+        _onAccountReady(silent);
       }
-      if (_nameCtrl.text.trim().isEmpty && account.displayName != null) {
-        _nameCtrl.text = account.displayName!;
-      }
-      if (mounted) {
-        setState(() {
-          _googleAccount = account;
-          _loading = false;
-        });
-      }
+    } catch (_) {}
+  }
+
+  void _onAccountReady(GoogleSignInAccount account) {
+    if (_nameCtrl.text.trim().isEmpty && account.displayName != null) {
+      _nameCtrl.text = account.displayName!;
+    }
+    setState(() => _googleAccount = account);
+    _loadExistingOrgsForEmail(account.email);
+  }
+
+  Future<void> _loadExistingOrgsForEmail(String email) async {
+    setState(() => _loadingExistingOrgs = true);
+    try {
+      final results = await Future.wait([
+        OrgService.getUserOrganisations(email),
+        OrgService.getUserPendingOrganisations(email),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _myOrgs = results[0];
+        _myPendingOrgs = results[1];
+      });
     } catch (_) {
+      // Non-fatal; user can still join by Org ID + password below
+    } finally {
+      if (mounted) setState(() => _loadingExistingOrgs = false);
+    }
+  }
+
+  // ── Google Sign-In / Switch Account ────────────────────────────────────────
+  Future<void> _signInWithGoogle({bool forcePicker = false}) async {
+    setState(() {
+      _loading = true;
+      _loadingMsg = 'Signing in with Google…';
+    });
+    try {
+      final account = await AuthService.ensureGoogleAccount(
+        forceAccountPicker: forcePicker,
+      );
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (account == null) return;
+      _onAccountReady(account);
+    } catch (e) {
       if (mounted) {
         setState(() => _loading = false);
-        _showError('Sign-in failed. Try again.');
+        _showError(e.toString().replaceAll('Exception: ', ''));
       }
     }
+  }
+
+  // ── Open already-approved organisation directly ────────────────────────────
+  Future<void> _openApprovedOrg(Organisation org) async {
+    if (_googleAccount == null) return;
+    setState(() {
+      _loading = true;
+      _loadingMsg = 'Opening ${org.orgName}…';
+    });
+
+    try {
+      await DriveService.init(email: _googleAccount!.email);
+
+      final member = org.memberByEmail(_googleAccount!.email);
+      final role = member?.role ?? 'member';
+      final name = member?.name ??
+          (_nameCtrl.text.trim().isNotEmpty
+              ? _nameCtrl.text.trim()
+              : (_googleAccount!.displayName ?? 'Member'));
+
+      await OrgService.saveOrgSession(
+        orgId: org.orgId,
+        orgName: org.orgName,
+        orgType: org.orgType,
+        memberEmail: _googleAccount!.email,
+        memberName: name,
+        memberRole: role,
+        driveFolderId: org.driveFolderId,
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => OrgHomeScreen(
+            orgId: org.orgId,
+            orgName: org.orgName,
+            orgType: org.orgType,
+            memberEmail: _googleAccount!.email,
+            memberName: name,
+            memberRole: role,
+            driveFolderId: org.driveFolderId,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        _showError(e.toString().replaceAll('Exception: ', ''));
+      }
+    }
+  }
+
+  void _openPendingOrg(Organisation org) {
+    if (_googleAccount == null) return;
+    final req = org.pendingRequestByEmail(_googleAccount!.email);
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => OrgPendingScreen(
+          orgId: org.orgId,
+          orgName: org.orgName,
+          orgType: org.orgType,
+          memberEmail: _googleAccount!.email,
+          memberName: req?.name ?? _nameCtrl.text.trim(),
+        ),
+      ),
+    );
   }
 
   // ── Join org (or submit approval request) ──────────────────────────────────
@@ -68,7 +185,10 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
       return;
     }
 
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadingMsg = 'Verifying organisation…';
+    });
 
     try {
       final result = await OrgService.joinOrganisation(
@@ -96,36 +216,99 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
         return;
       }
 
-      // Already an approved member -> initialize Drive & open OrgHomeScreen
-      await DriveService.init(email: _googleAccount!.email);
+      await _openApprovedOrg(org);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        _showError(e.toString().replaceAll('Exception: ', ''));
+      }
+    }
+  }
 
-      final member = org.memberByEmail(_googleAccount!.email);
-      final role = member?.role ?? 'member';
-      final name = member?.name ?? _nameCtrl.text.trim();
+  // ── Forgot / Reset Organisation Password ───────────────────────────────────
+  Future<void> _handleForgotPassword() async {
+    if (_googleAccount == null) {
+      _showError('Sign in with Google first so we can verify your account.');
+      return;
+    }
+    final orgId = _orgIdCtrl.text.trim();
+    if (orgId.isEmpty) {
+      _showError('Enter your Organisation ID first.');
+      return;
+    }
 
-      await OrgService.saveOrgSession(
-        orgId: org.orgId,
-        orgName: org.orgName,
-        orgType: org.orgType,
-        memberEmail: _googleAccount!.email,
-        memberName: name,
-        memberRole: role,
-        driveFolderId: org.driveFolderId,
-      );
+    setState(() {
+      _loading = true;
+      _loadingMsg = 'Checking organisation permissions…';
+    });
 
+    try {
+      final org = await OrgService.getOrg(orgId);
       if (!mounted) return;
+      setState(() => _loading = false);
 
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => OrgHomeScreen(
-            orgId: org.orgId,
-            orgName: org.orgName,
-            orgType: org.orgType,
-            memberEmail: _googleAccount!.email,
-            memberName: name,
-            memberRole: role,
-            driveFolderId: org.driveFolderId,
+      if (org == null) {
+        _showError('Organisation "$orgId" was not found.');
+        return;
+      }
+
+      final email = _googleAccount!.email;
+      final member = org.memberByEmail(email);
+      final isAdmin = (member != null && member.isAdmin) ||
+          org.createdBy.toLowerCase() == email.toLowerCase();
+
+      if (isAdmin) {
+        await _showAdminResetDialog(org);
+        return;
+      }
+
+      if (member != null) {
+        // Already an approved member — let them open directly without password!
+        final openNow = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: const Text('Already a Member'),
+            content: Text(
+              'You ($email) are already an approved member of "${org.orgName}".\n\n'
+              'You don\'t need the password to enter, or ask admin (${org.createdBy}) if you need a password reset.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Close'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Open Organisation'),
+              ),
+            ],
           ),
+        );
+        if (openNow == true && mounted) {
+          await _openApprovedOrg(org);
+        }
+        return;
+      }
+
+      // Not a member yet
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Password Reset Info'),
+          content: Text(
+            'Only an admin of "${org.orgName}" can reset the organisation password.\n\n'
+            'Please contact your admin (${org.createdBy}) for the current password.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
         ),
       );
     } catch (e) {
@@ -134,6 +317,107 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
         _showError(e.toString().replaceAll('Exception: ', ''));
       }
     }
+  }
+
+  Future<void> _showAdminResetDialog(Organisation org) async {
+    final newPassCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    final dialogFormKey = GlobalKey<FormState>();
+    bool obscureNew = true;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Text('Reset Password · ${org.orgName}'),
+          content: Form(
+            key: dialogFormKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Verified as admin (${_googleAccount!.email}). Enter a new password for this organisation:',
+                  style: TextStyle(fontSize: 12, color: context.textSecond),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: newPassCtrl,
+                  obscureText: obscureNew,
+                  decoration: InputDecoration(
+                    labelText: 'New Password',
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscureNew
+                            ? Icons.visibility_rounded
+                            : Icons.visibility_off_rounded,
+                      ),
+                      onPressed: () =>
+                          setDialogState(() => obscureNew = !obscureNew),
+                    ),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.isEmpty) return 'Enter a new password';
+                    if (v.length < 6) return 'Minimum 6 characters';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: confirmCtrl,
+                  obscureText: obscureNew,
+                  decoration:
+                      const InputDecoration(labelText: 'Confirm Password'),
+                  validator: (v) {
+                    if (v != newPassCtrl.text) return 'Passwords do not match';
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (!dialogFormKey.currentState!.validate()) return;
+                try {
+                  await OrgService.resetOrgPassword(
+                    orgId: org.orgId,
+                    adminEmail: _googleAccount!.email,
+                    newPassword: newPassCtrl.text,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  if (ctx.mounted) {
+                    _showError(e.toString().replaceAll('Exception: ', ''));
+                  }
+                }
+              },
+              child: const Text('Update Password'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (updated == true && mounted) {
+      _passwordCtrl.text = newPassCtrl.text;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Organisation password updated successfully.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
+
+    newPassCtrl.dispose();
+    confirmCtrl.dispose();
   }
 
   void _showError(String msg) {
@@ -157,7 +441,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
       appBar: AppBar(
         backgroundColor: AppColors.navy,
         leading: const BackButton(color: Colors.white),
-        title: const Text('Join Organisation',
+        title: const Text('Join or Open Organisation',
             style: TextStyle(
                 color: Colors.white,
                 fontSize: 17,
@@ -197,7 +481,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                                 color: Colors.white, size: 24),
                           ),
                           const SizedBox(height: 14),
-                          const Text('Join Organisation',
+                          const Text('Organisation Access',
                               style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 20,
@@ -205,9 +489,9 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                                   letterSpacing: -0.5)),
                           const SizedBox(height: 6),
                           Text(
-                            'Enter the Org ID and password from your admin. New requests require admin approval.',
+                            'Already a member? Open your organisation directly below, or join a new one using its Org ID and password.',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.75),
+                              color: Colors.white.withValues(alpha: 0.8),
                               fontSize: 13,
                             ),
                           ),
@@ -215,7 +499,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 24),
 
                     // ── Google Sign-In ────────────────────────────────────
                     const _SectionLabel(label: 'Your Google Account'),
@@ -254,10 +538,17 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                               ],
                             ),
                           ),
-                          GestureDetector(
-                            onTap: () => setState(() => _googleAccount = null),
-                            child: const Icon(Icons.swap_horiz_rounded,
-                                color: AppColors.success, size: 18),
+                          TextButton.icon(
+                            onPressed: () =>
+                                _signInWithGoogle(forcePicker: true),
+                            icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                            label: const Text('Switch',
+                                style: TextStyle(fontSize: 12)),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.success,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                            ),
                           ),
                         ]),
                       ),
@@ -265,7 +556,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: _signInWithGoogle,
+                          onPressed: () => _signInWithGoogle(),
                           icon: Container(
                             width: 22,
                             height: 22,
@@ -292,6 +583,74 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                           ),
                         ),
                       ),
+                    ],
+
+                    // ── Already a Member / Pending Quick Access ───────────
+                    if (_loadingExistingOrgs) ...[
+                      const SizedBox(height: 16),
+                      const LinearProgressIndicator(minHeight: 2),
+                    ] else if (_myOrgs.isNotEmpty || _myPendingOrgs.isNotEmpty) ...[
+                      const SizedBox(height: 22),
+                      const _SectionLabel(label: 'Already Have Access'),
+                      const SizedBox(height: 8),
+                      for (final org in _myOrgs)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            tileColor: cardColor,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              side: BorderSide(color: divColor),
+                            ),
+                            leading: CircleAvatar(
+                              backgroundColor:
+                                  AppColors.blue.withValues(alpha: 0.12),
+                              child: const Icon(Icons.business_rounded,
+                                  color: AppColors.blue, size: 20),
+                            ),
+                            title: Text(org.orgName,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 14)),
+                            subtitle: Text(
+                              '${org.orgId} · Tap to open (no password needed)',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            trailing: const Icon(
+                                Icons.arrow_forward_ios_rounded,
+                                size: 15),
+                            onTap: () => _openApprovedOrg(org),
+                          ),
+                        ),
+                      for (final org in _myPendingOrgs)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            tileColor: cardColor,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              side: BorderSide(
+                                  color:
+                                      AppColors.warning.withValues(alpha: 0.4)),
+                            ),
+                            leading: CircleAvatar(
+                              backgroundColor:
+                                  AppColors.warning.withValues(alpha: 0.14),
+                              child: const Icon(Icons.hourglass_top_rounded,
+                                  color: AppColors.warning, size: 20),
+                            ),
+                            title: Text(org.orgName,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 14)),
+                            subtitle: const Text(
+                              'Pending admin approval · Tap to check status',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                            trailing: const Icon(
+                                Icons.arrow_forward_ios_rounded,
+                                size: 15),
+                            onTap: () => _openPendingOrg(org),
+                          ),
+                        ),
                     ],
 
                     const SizedBox(height: 24),
@@ -354,8 +713,27 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
 
                     const SizedBox(height: 20),
 
-                    // ── Password ──────────────────────────────────────────
-                    const _SectionLabel(label: 'Organisation Password'),
+                    // ── Password + Reset option ───────────────────────────
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const _SectionLabel(label: 'Organisation Password'),
+                        TextButton(
+                          onPressed: _handleForgotPassword,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 0),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Forgot / Reset Password?',
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _passwordCtrl,
@@ -380,7 +758,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                           v == null || v.isEmpty ? 'Enter the password' : null,
                     ),
 
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 32),
 
                     // ── Join button ───────────────────────────────────────
                     SizedBox(
@@ -393,7 +771,7 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Request to Join',
+                        child: const Text('Join / Request Access',
                             style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -410,17 +788,14 @@ class _OrgLoginScreenState extends State<OrgLoginScreen> {
   }
 
   Widget _buildLoading() {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          CircularProgressIndicator(color: AppColors.blue),
-          SizedBox(height: 20),
-          Text('Verifying organisation…',
-              style: TextStyle(fontSize: 14, color: AppColors.textMid)),
-          SizedBox(height: 6),
-          Text('Checking credentials…',
-              style: TextStyle(fontSize: 12, color: AppColors.textLight)),
+          const CircularProgressIndicator(color: AppColors.blue),
+          const SizedBox(height: 20),
+          Text(_loadingMsg,
+              style: const TextStyle(fontSize: 14, color: AppColors.textMid)),
         ],
       ),
     );

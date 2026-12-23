@@ -6,7 +6,7 @@ class AboutUsScreen extends StatelessWidget {
   const AboutUsScreen({super.key});
 
   Future<void> _openWhatsApp() async {
-    const phone   = '91866729857';
+    const phone   = '918667298507';
     const message = 'Hey, I would like to connect!';
     final url = Uri.parse(
         'https://wa.me/$phone?text=${Uri.encodeComponent(message)}');
@@ -27,7 +27,7 @@ class AboutUsScreen extends StatelessWidget {
   }
 
   Future<void> _openWebsite() async {
-    final uri = Uri.parse('https://qlearni.site');
+    final uri = Uri.parse('https://ashishpandey369.github.io/My_Portfolio/');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
@@ -211,7 +211,7 @@ class AboutUsScreen extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                             letterSpacing: 1)),
                     const SizedBox(height: 4),
-                    const Text('Ashish',
+                    const Text('Ashish Pandey',
                         style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
