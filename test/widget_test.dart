@@ -1,9 +1,11 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:aicte_docvault/main.dart';
 import 'package:aicte_docvault/models/models.dart';
 import 'package:aicte_docvault/models/organisation.dart';
+import 'package:aicte_docvault/screens/file_viewer_screen.dart';
 import 'package:aicte_docvault/services/org_service.dart';
 import 'package:aicte_docvault/services/workspace_service.dart';
 
@@ -20,6 +22,25 @@ void main() {
     expect(find.text('Personal'), findsOneWidget);
     expect(find.text('Join Organisation'), findsOneWidget);
     expect(find.text('Create Organisation'), findsOneWidget);
+  });
+
+  testWidgets('FileViewerScreen renders metadata actions for PDF files',
+      (WidgetTester tester) async {
+    const pdfItem = DriveItem(
+      id: 'file_1',
+      name: 'Approval_Letter.pdf',
+      mimeType: 'application/pdf',
+      size: 204800,
+      modifiedTime: '2026-12-01T10:00:00Z',
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(home: FileViewerScreen(item: pdfItem)),
+    );
+
+    expect(find.text('Approval_Letter.pdf'), findsNWidgets(2));
+    expect(find.text('Open in Google Drive'), findsOneWidget);
+    expect(find.text('Download & Open with App'), findsOneWidget);
   });
 
   test('OrgService.generateOrgId sanitizes organisation names', () {
@@ -66,7 +87,8 @@ void main() {
     expect(getAicteStructureByOrgType('custom'), isEmpty);
   });
 
-  test('WorkspaceService persists and removes JSON workspaces', () async {
+  test('WorkspaceService persists, merges from Drive, and removes JSON workspaces',
+      () async {
     SharedPreferences.setMockInitialValues({});
     final ws = PersonalWorkspace(
       id: 'ws_1',
@@ -76,13 +98,24 @@ void main() {
     );
 
     await WorkspaceService.addWorkspace('User@Example.com', ws);
-    final loaded = await WorkspaceService.getWorkspaces('user@example.com');
-    expect(loaded.length, 1);
-    expect(loaded.first.name, 'Personal & Family = Docs');
+    final merged = await WorkspaceService.mergeFromDrive('user@example.com', [
+      ws,
+      PersonalWorkspace(
+        id: 'drv_2',
+        name: 'Synced From Drive',
+        driveFolderId: 'drv_2',
+        createdAt: DateTime(2026, 1, 2),
+      ),
+    ]);
+
+    expect(merged.length, 2);
+    expect(merged[0].name, 'Personal & Family = Docs');
+    expect(merged[1].name, 'Synced From Drive');
 
     await WorkspaceService.removeWorkspace('user@example.com', 'ws_1');
     final afterDelete =
         await WorkspaceService.getWorkspaces('user@example.com');
-    expect(afterDelete, isEmpty);
+    expect(afterDelete.length, 1);
+    expect(afterDelete.first.id, 'drv_2');
   });
 }

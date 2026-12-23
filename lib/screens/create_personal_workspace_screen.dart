@@ -46,6 +46,7 @@ class _CreatePersonalWorkspaceScreenState
       final driveFolderId = await DriveService.createOrgStructure(
         orgName: _nameCtrl.text.trim(),
         folders: folderList,
+        rootAppProperties: {'docsky_type': 'personal_workspace'},
       );
 
       // Create PersonalWorkspace object

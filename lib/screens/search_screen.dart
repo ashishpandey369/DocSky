@@ -5,6 +5,8 @@ import '../models/models.dart';
 import '../services/drive_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/widgets.dart';
+import 'file_viewer_screen.dart';
+import 'folder_screen.dart';
 
 class SearchScreen extends StatefulWidget {
   final String? rootFolderId;
@@ -52,8 +54,30 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  // ── Open in browser ────────────────────────────────────────────────────────
-  void _openItem(DriveItem item) async {
+  // ── Open folder or in-app file viewer ──────────────────────────────────────
+  void _openItem(DriveItem item) {
+    if (item.isFolder) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FolderScreen(
+            folderId: item.id,
+            folderName: item.name,
+            color: AppColors.blue,
+          ),
+        ),
+      );
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FileViewerScreen(item: item),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openInBrowser(DriveItem item) async {
     final url = item.webViewLink ??
         'https://drive.google.com/file/d/${item.id}/view';
     final uri = Uri.parse(url);
@@ -91,20 +115,36 @@ class _SearchScreenState extends State<SearchScreen> {
       final path = item.isFolder
           ? await DriveService.downloadFolderAsZip(item)
           : await DriveService.downloadFile(item);
-      _toast('✅ Saved to: $path');
+      _toastWithShare('✅ Saved: $path', path);
     } catch (e) {
       _toast('Error: $e');
     }
   }
 
   Future<void> _doZipDownload(DriveItem item) async {
-    _toast('Preparing zip…');
+    _toast('Creating zip…');
     try {
       final path = await DriveService.downloadFolderAsZip(item);
-      _toast('✅ Saved to: $path');
+      _toastWithShare('✅ Zip saved: $path', path);
     } catch (e) {
       _toast('Error: $e');
     }
+  }
+
+  void _toastWithShare(String msg, String filePath) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, maxLines: 2, overflow: TextOverflow.ellipsis),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      action: SnackBarAction(
+        label: 'Open / Share',
+        onPressed: () {
+          SharePlus.instance.share(ShareParams(files: [XFile(filePath)]));
+        },
+      ),
+    ));
   }
 
   void _toast(String msg) {
@@ -230,7 +270,7 @@ class _SearchScreenState extends State<SearchScreen> {
               icon:  Icons.open_in_new_rounded,
               label: 'Open in browser',
               color: AppColors.blue,
-              onTap: () { Navigator.pop(context); _openItem(item); },
+              onTap: () { Navigator.pop(context); _openInBrowser(item); },
             ),
           _OptionTile(
             icon:  Icons.share_rounded,

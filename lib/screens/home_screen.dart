@@ -9,6 +9,7 @@ import 'folder_screen.dart';
 import 'search_screen.dart';
 import 'login_screen.dart';
 import 'about_us_screen.dart';
+import 'trash_screen.dart';
 import '../main.dart';
 import '../widgets/app_drawer.dart';
 
@@ -331,6 +332,12 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: (v) {
             if (v == 'logout') _signOut();
             if (v == 'switch') _switchWorkspace();
+            if (v == 'trash') {
+              Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const TrashScreen()));
+            }
             if (v == 'about') {
               Navigator.push(
                   context,
@@ -381,6 +388,17 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
             const PopupMenuDivider(),
+
+            // ── Trash ────────────────────────────────────────────────────
+            const PopupMenuItem(
+              value: 'trash',
+              child: Row(children: [
+                Icon(Icons.delete_outline_rounded,
+                    size: 18, color: AppColors.orange),
+                SizedBox(width: 8),
+                Text('Trash'),
+              ]),
+            ),
 
             // ── About Us ─────────────────────────────────────────────────
             const PopupMenuItem(

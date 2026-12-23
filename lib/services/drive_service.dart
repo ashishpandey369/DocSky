@@ -114,17 +114,28 @@ class DriveService {
   }
 
   // ── Folder operations ──────────────────────────────────────────────────────
-  static Future<String> createFolder(String name, String parentId) async {
-    return await _createFolder(name, parentId);
+  static Future<String> createFolder(
+    String name,
+    String parentId, {
+    Map<String, String>? appProperties,
+  }) async {
+    return await _createFolder(name, parentId, appProperties: appProperties);
   }
 
-  static Future<String> _createFolder(String name, String parentId) async {
+  static Future<String> _createFolder(
+    String name,
+    String parentId, {
+    Map<String, String>? appProperties,
+  }) async {
     final existing = await _findFolder(name, parentId);
     if (existing != null) return existing;
     final meta = drive.File()
       ..name = name
       ..mimeType = 'application/vnd.google-apps.folder'
       ..parents = [parentId];
+    if (appProperties != null) {
+      meta.appProperties = appProperties;
+    }
     final created = await api.files.create(meta, $fields: 'id');
     return created.id!;
   }
@@ -138,16 +149,47 @@ class DriveService {
     return res.files?.firstOrNull?.id;
   }
 
-  // ── List files ─────────────────────────────────────────────────────────────
+  // ── Paginated list files ───────────────────────────────────────────────────
   static Future<List<DriveItem>> listFiles(String folderId) async {
     final q = "'$folderId' in parents and trashed=false";
-    final res = await api.files.list(
-      q: q,
-      orderBy: 'folder,name',
-      pageSize: 200,
-      $fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink,parents)',
-    );
-    return (res.files ?? []).map(_toDriveItem).toList();
+    final items = <DriveItem>[];
+    String? pageToken;
+
+    do {
+      final res = await api.files.list(
+        q: q,
+        orderBy: 'folder,name',
+        pageSize: 200,
+        pageToken: pageToken,
+        $fields:
+            'nextPageToken,files(id,name,mimeType,modifiedTime,size,webViewLink,parents)',
+      );
+      items.addAll((res.files ?? []).map(_toDriveItem));
+      pageToken = res.nextPageToken;
+    } while (pageToken != null && pageToken.isNotEmpty);
+
+    return items;
+  }
+
+  static Future<List<DriveItem>> listSubfolders(String folderId) async {
+    final q = "'$folderId' in parents and "
+        "mimeType='application/vnd.google-apps.folder' and trashed=false";
+    final items = <DriveItem>[];
+    String? pageToken;
+
+    do {
+      final res = await api.files.list(
+        q: q,
+        orderBy: 'name',
+        pageSize: 200,
+        pageToken: pageToken,
+        $fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,parents)',
+      );
+      items.addAll((res.files ?? []).map(_toDriveItem));
+      pageToken = res.nextPageToken;
+    } while (pageToken != null && pageToken.isNotEmpty);
+
+    return items;
   }
 
   static DriveItem _toDriveItem(drive.File f) {
@@ -180,7 +222,6 @@ class DriveService {
       return candidates.map(_toDriveItem).toList();
     }
 
-    // Walk ancestor chain with memoization so nested subfolder files are found
     final Map<String, bool> underRootCache = {parentId: true};
     final Map<String, List<String>> parentsCache = {};
 
@@ -277,6 +318,26 @@ class DriveService {
     return _toDriveItem(created);
   }
 
+  // ── Update existing file bytes (in-app note/text editor) ───────────────────
+  static Future<DriveItem> updateFileBytes({
+    required String fileId,
+    required String mimeType,
+    required List<int> bytes,
+    String? newName,
+  }) async {
+    final meta = drive.File();
+    if (newName != null) meta.name = newName;
+    final stream = Stream.fromIterable([Uint8List.fromList(bytes)]);
+    final media = drive.Media(stream, bytes.length, contentType: mimeType);
+    final updated = await api.files.update(
+      meta,
+      fileId,
+      uploadMedia: media,
+      $fields: 'id,name,mimeType,modifiedTime,size,webViewLink',
+    );
+    return _toDriveItem(updated);
+  }
+
   static Future<Directory> _downloadsBaseDir() async {
     if (Platform.isAndroid) {
       final ext = await getExternalStorageDirectory();
@@ -313,7 +374,7 @@ class DriveService {
     }
   }
 
-  static Future<(String, List<int>)> _fetchFileBytes(DriveItem item) async {
+  static Future<(String, List<int>)> fetchFileBytes(DriveItem item) async {
     final exportSpec = _googleExportSpec(item.mimeType);
     final drive.Media media;
     final String fileName;
@@ -344,11 +405,10 @@ class DriveService {
 
   // ── Download single file ───────────────────────────────────────────────────
   static Future<String> downloadFile(DriveItem item) async {
-    final (resolvedName, bytes) = await _fetchFileBytes(item);
+    final (resolvedName, bytes) = await fetchFileBytes(item);
     final dir = await _downloadsBaseDir();
     final filePath = '${dir.path}/$resolvedName';
-    final file = File(filePath);
-    await file.writeAsBytes(bytes);
+    await File(filePath).writeAsBytes(bytes);
     return filePath;
   }
 
@@ -358,7 +418,7 @@ class DriveService {
     Archive archive,
   ) async {
     if (!item.isFolder) {
-      final (resolvedName, bytes) = await _fetchFileBytes(item);
+      final (resolvedName, bytes) = await fetchFileBytes(item);
       final entryPath = prefix.isEmpty ? resolvedName : '$prefix/$resolvedName';
       archive.addFile(ArchiveFile(entryPath, bytes.length, bytes));
       return;
@@ -392,9 +452,7 @@ class DriveService {
 
     final encoded = ZipEncoder().encode(archive);
 
-    final cleanName = zipName
-        .replaceAll(RegExp(r'[^\w\-. ]'), '_')
-        .trim();
+    final cleanName = zipName.replaceAll(RegExp(r'[^\w\-. ]'), '_').trim();
     final baseName = cleanName.isEmpty ? 'docsky_archive' : cleanName;
     final dir = await _downloadsBaseDir();
     final zipPath = '${dir.path}/$baseName.zip';
@@ -436,10 +494,47 @@ class DriveService {
     );
   }
 
-  // ── Rename ─────────────────────────────────────────────────────────────────
+  // ── Revoke Drive access by email ───────────────────────────────────────────
+  static Future<void> revokePermissionByEmail(
+    String fileId,
+    String email,
+  ) async {
+    final target = email.toLowerCase();
+    final perms = await api.permissions.list(
+      fileId,
+      $fields: 'permissions(id,emailAddress,role)',
+    );
+    for (final perm in perms.permissions ?? const <drive.Permission>[]) {
+      if (perm.id != null &&
+          perm.emailAddress?.toLowerCase() == target &&
+          perm.role != 'owner') {
+        await api.permissions.delete(fileId, perm.id!);
+      }
+    }
+  }
+
+  // ── Rename / Move ──────────────────────────────────────────────────────────
   static Future<void> renameItem(String fileId, String newName) async {
     final update = drive.File()..name = newName;
     await api.files.update(update, fileId, $fields: 'id');
+  }
+
+  static Future<void> moveItem({
+    required String fileId,
+    required String newParentId,
+  }) async {
+    final meta = await api.files.get(fileId, $fields: 'parents') as drive.File;
+    final currentParents = meta.parents ?? const <String>[];
+    if (currentParents.contains(newParentId)) return;
+
+    await api.files.update(
+      drive.File(),
+      fileId,
+      addParents: newParentId,
+      removeParents:
+          currentParents.isNotEmpty ? currentParents.join(',') : null,
+      $fields: 'id,parents',
+    );
   }
 
   // ── Create org root folder only (for custom type) ──────────────────────────
@@ -450,15 +545,24 @@ class DriveService {
   // ── Create personal workspace folder ───────────────────────────────────────
   static Future<String> createPersonalWorkspaceFolder(
       String workspaceName) async {
-    return await _createFolder(workspaceName, 'root');
+    return await _createFolder(
+      workspaceName,
+      'root',
+      appProperties: {'docsky_type': 'personal_workspace'},
+    );
   }
 
-  // ── Create org folder structure from Map list ──────────────────────────────
+  // ── Create org or personal folder structure from Map list ──────────────────
   static Future<String> createOrgStructure({
     required String orgName,
     required List<Map<String, dynamic>> folders,
+    Map<String, String>? rootAppProperties,
   }) async {
-    final rootId = await _createFolder(orgName, 'root');
+    final rootId = await _createFolder(
+      orgName,
+      'root',
+      appProperties: rootAppProperties,
+    );
     for (final cat in folders) {
       final catId = await _createFolder(cat['name'] as String, rootId);
       final subs = cat['subs'] as List<dynamic>? ?? [];
@@ -469,18 +573,63 @@ class DriveService {
     return rootId;
   }
 
-  // ── Trash ──────────────────────────────────────────────────────────────────
+  // ── Discover personal workspaces tagged in Drive for cross-device sync ─────
+  static Future<List<PersonalWorkspace>> listPersonalWorkspacesFromDrive() async {
+    const q =
+        "mimeType='application/vnd.google-apps.folder' and trashed=false "
+        "and appProperties has { key='docsky_type' and value='personal_workspace' }";
+    final res = await api.files.list(
+      q: q,
+      pageSize: 100,
+      $fields: 'files(id,name,createdTime)',
+    );
+    return (res.files ?? [])
+        .where((f) => f.id != null)
+        .map((f) => PersonalWorkspace(
+              id: f.id!,
+              name: f.name ?? 'Personal Workspace',
+              driveFolderId: f.id!,
+              createdAt: f.createdTime ?? DateTime.now(),
+            ))
+        .toList();
+  }
+
+  // ── Trash / Restore / Delete ───────────────────────────────────────────────
   static Future<void> trashItem(String fileId) async {
     final update = drive.File()..trashed = true;
     await api.files.update(update, fileId);
   }
 
-  // ── Get shareable link for a file/folder ───────────────────────────────────
+  static Future<void> restoreItem(String fileId) async {
+    final update = drive.File()..trashed = false;
+    await api.files.update(update, fileId);
+  }
+
+  static Future<List<DriveItem>> listTrashedFiles() async {
+    const q = 'trashed=true';
+    final items = <DriveItem>[];
+    String? pageToken;
+
+    do {
+      final res = await api.files.list(
+        q: q,
+        orderBy: 'modifiedTime desc',
+        pageSize: 100,
+        pageToken: pageToken,
+        $fields:
+            'nextPageToken,files(id,name,mimeType,modifiedTime,size,webViewLink,parents)',
+      );
+      items.addAll((res.files ?? []).map(_toDriveItem));
+      pageToken = res.nextPageToken;
+    } while (pageToken != null && pageToken.isNotEmpty);
+
+    return items;
+  }
+
   static Future<String> getShareableLink(String fileId) async {
     return makePublic(fileId);
   }
 
-  // ── Delete a file/folder permanently ───────────────────────────────────────
   static Future<void> deletePermanently(String fileId) async {
     await api.files.delete(fileId);
   }

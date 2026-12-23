@@ -40,6 +40,31 @@ class WorkspaceService {
     await prefs.setStringList(key, data);
   }
 
+  static Future<List<PersonalWorkspace>> mergeFromDrive(
+    String userEmail,
+    List<PersonalWorkspace> driveWorkspaces,
+  ) async {
+    final existing = await getWorkspaces(userEmail);
+    final knownFolderIds = existing.map((w) => w.driveFolderId).toSet();
+    bool changed = false;
+    for (final dw in driveWorkspaces) {
+      if (!knownFolderIds.contains(dw.driveFolderId)) {
+        existing.add(dw);
+        knownFolderIds.add(dw.driveFolderId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _prefix + userEmail.toLowerCase();
+      await prefs.setStringList(
+        key,
+        existing.map((w) => jsonEncode(w.toMap())).toList(),
+      );
+    }
+    return existing;
+  }
+
   static Map<String, dynamic> _decode(String str) {
     if (str.trimLeft().startsWith('{')) {
       return Map<String, dynamic>.from(jsonDecode(str) as Map);

@@ -256,6 +256,14 @@ class OrgService {
     if (!doc.exists) return;
 
     final org = Organisation.fromMap(Map<String, dynamic>.from(doc.data()!));
+
+    if (DriveService.isReady && org.driveFolderId.isNotEmpty) {
+      try {
+        await DriveService.revokePermissionByEmail(
+            org.driveFolderId, memberEmail);
+      } catch (_) {}
+    }
+
     final lower = memberEmail.toLowerCase();
     final updatedMembers =
         org.members.where((m) => m.email.toLowerCase() != lower).toList();

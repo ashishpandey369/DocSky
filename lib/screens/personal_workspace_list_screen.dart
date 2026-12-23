@@ -57,7 +57,15 @@ class _PersonalWorkspaceListScreenState extends State<PersonalWorkspaceListScree
   Future<void> _loadWorkspaces() async {
     setState(() => _loading = true);
     try {
-      final workspaces = await WorkspaceService.getWorkspaces(widget.user.email);
+      var workspaces = await WorkspaceService.getWorkspaces(widget.user.email);
+      try {
+        final driveWorkspaces =
+            await DriveService.listPersonalWorkspacesFromDrive();
+        workspaces = await WorkspaceService.mergeFromDrive(
+          widget.user.email,
+          driveWorkspaces,
+        );
+      } catch (_) {}
       if (mounted) {
         setState(() => _workspaces = workspaces);
       }

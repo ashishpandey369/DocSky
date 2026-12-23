@@ -8,6 +8,11 @@ import '../models/models.dart';
 import '../services/drive_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/widgets.dart';
+import 'file_viewer_screen.dart';
+
+enum _SortMode { name, newest, largest }
+
+enum _FilterMode { all, folders, pdf, images, docs }
 
 class FolderScreen extends StatefulWidget {
   final String folderId;
@@ -35,6 +40,9 @@ class _FolderScreenState extends State<FolderScreen> {
   List<DriveItem> _items = [];
   bool _loading = true;
   bool _uploading = false;
+  String _uploadStatus = 'Uploading…';
+  _SortMode _sortMode = _SortMode.name;
+  _FilterMode _filterMode = _FilterMode.all;
 
   // ── Multi-select state ─────────────────────────────────────────────────────
   bool _selectMode = false;
@@ -97,6 +105,49 @@ class _FolderScreenState extends State<FolderScreen> {
 
   List<DriveItem> get _selectedItems =>
       _items.where((i) => _selected.contains(i.id)).toList();
+
+  List<DriveItem> get _visibleItems {
+    Iterable<DriveItem> filtered = _items;
+    switch (_filterMode) {
+      case _FilterMode.all:
+        break;
+      case _FilterMode.folders:
+        filtered = filtered.where((i) => i.isFolder);
+      case _FilterMode.pdf:
+        filtered = filtered
+            .where((i) => !i.isFolder && i.mimeType.toLowerCase().contains('pdf'));
+      case _FilterMode.images:
+        filtered = filtered
+            .where((i) => !i.isFolder && i.mimeType.toLowerCase().startsWith('image/'));
+      case _FilterMode.docs:
+        filtered = filtered.where((i) {
+          if (i.isFolder) return false;
+          final m = i.mimeType.toLowerCase();
+          return m.contains('word') ||
+              m.contains('document') ||
+              m.contains('sheet') ||
+              m.contains('excel') ||
+              m.contains('presentation') ||
+              m.startsWith('text/');
+        });
+    }
+
+    final list = filtered.toList();
+    list.sort((a, b) {
+      if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
+      switch (_sortMode) {
+        case _SortMode.name:
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        case _SortMode.newest:
+          final ad = a.modifiedTime ?? '';
+          final bd = b.modifiedTime ?? '';
+          return bd.compareTo(ad);
+        case _SortMode.largest:
+          return (b.size ?? 0).compareTo(a.size ?? 0);
+      }
+    });
+    return list;
+  }
 
   // ── FAB menu ───────────────────────────────────────────────────────────────
   void _showFabMenu() {
@@ -206,7 +257,7 @@ class _FolderScreenState extends State<FolderScreen> {
         items,
         zipName: '${widget.folderName}_bundle',
       );
-      _toast('✅ Zip saved: $zipPath');
+      _toastWithShare('✅ Zip saved: $zipPath', zipPath);
       _exitSelectMode();
     } catch (e) {
       _toast('Zip error: $e');
@@ -249,30 +300,50 @@ class _FolderScreenState extends State<FolderScreen> {
     _loadFiles();
   }
 
-  // ── Upload ─────────────────────────────────────────────────────────────────
+  // ── Multi-file upload ──────────────────────────────────────────────────────
   Future<void> _pickAndUpload() async {
     final result = await FilePicker.platform
-        .pickFiles(allowMultiple: false, type: FileType.any);
+        .pickFiles(allowMultiple: true, type: FileType.any);
     if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    if (file.path == null) {
-      _toast('Cannot read this file.');
+
+    final validFiles = result.files.where((f) => f.path != null).toList();
+    if (validFiles.isEmpty) {
+      _toast('Cannot read selected file(s).');
       return;
     }
-    setState(() => _uploading = true);
+
+    setState(() {
+      _uploading = true;
+      _uploadStatus = 'Preparing upload…';
+    });
+
+    int uploaded = 0;
     try {
-      await DriveService.uploadFile(
-        filePath: file.path!,
-        fileName: file.name,
-        mimeType: _guessMime(file.name),
-        parentFolderId: widget.folderId,
-      );
-      _toast('✅ ${file.name} uploaded!');
+      for (int i = 0; i < validFiles.length; i++) {
+        final file = validFiles[i];
+        if (mounted) {
+          setState(() {
+            _uploadStatus =
+                'Uploading ${i + 1}/${validFiles.length}: ${file.name}';
+          });
+        }
+        await DriveService.uploadFile(
+          filePath: file.path!,
+          fileName: file.name,
+          mimeType: _guessMime(file.name),
+          parentFolderId: widget.folderId,
+        );
+        uploaded++;
+      }
+      _toast(validFiles.length == 1
+          ? '✅ ${validFiles.first.name} uploaded!'
+          : '✅ $uploaded/${validFiles.length} files uploaded!');
       await _loadFiles();
     } catch (e) {
-      _toast('Upload failed: $e');
+      _toast('Upload failed after $uploaded file(s): $e');
+      if (uploaded > 0) await _loadFiles();
     } finally {
-      setState(() => _uploading = false);
+      if (mounted) setState(() => _uploading = false);
     }
   }
 
@@ -299,11 +370,12 @@ class _FolderScreenState extends State<FolderScreen> {
   }
 
   // ── Notepad ────────────────────────────────────────────────────────────────
-  void _openNotepad() {
-    Navigator.push(
+  Future<void> _openNotepad() async {
+    final saved = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
             builder: (_) => NotepadScreen(parentFolderId: widget.folderId)));
+    if (saved == true) _loadFiles();
   }
 
   // ── New folder ─────────────────────────────────────────────────────────────
@@ -359,9 +431,17 @@ class _FolderScreenState extends State<FolderScreen> {
               isOrgMode: widget.isOrgMode,
               isAdmin: widget.isAdmin,
             ),
-          ));
+          )).then((_) => _loadFiles());
     } else {
-      _openInBrowser(item);
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FileViewerScreen(
+            item: item,
+            canEdit: !widget.isOrgMode || widget.isAdmin,
+          ),
+        ),
+      ).then((_) => _loadFiles());
     }
   }
 
@@ -392,17 +472,17 @@ class _FolderScreenState extends State<FolderScreen> {
       final path = item.isFolder
           ? await DriveService.downloadFolderAsZip(item)
           : await DriveService.downloadFile(item);
-      _toast('✅ Saved: $path');
+      _toastWithShare('✅ Saved: $path', path);
     } catch (e) {
       _toast('Error: $e');
     }
   }
 
   Future<void> _zipAndDownload(DriveItem item) async {
-    _toast('Preparing zip…');
+    _toast('Creating zip…');
     try {
       final path = await DriveService.downloadFolderAsZip(item);
-      _toast('✅ Saved: $path');
+      _toastWithShare('✅ Zip saved: $path', path);
     } catch (e) {
       _toast('Error: $e');
     }
@@ -443,6 +523,10 @@ class _FolderScreenState extends State<FolderScreen> {
         onRename: () {
           Navigator.pop(context);
           _renameDialog(item);
+        },
+        onMove: () {
+          Navigator.pop(context);
+          _moveDialog(item);
         },
         onNewFolder: () {
           Navigator.pop(context);
@@ -520,6 +604,57 @@ class _FolderScreenState extends State<FolderScreen> {
     );
   }
 
+  // ── Move to folder ─────────────────────────────────────────────────────────
+  Future<void> _moveDialog(DriveItem item) async {
+    final subfolders = _items
+        .where((i) => i.isFolder && i.id != item.id)
+        .toList();
+
+    if (subfolders.isEmpty) {
+      _toast('Create a subfolder here first to move "${item.name}" into it.');
+      return;
+    }
+
+    final target = await showDialog<DriveItem>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('Move "${item.name}" to…',
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: subfolders.length,
+            itemBuilder: (_, i) {
+              final f = subfolders[i];
+              return ListTile(
+                leading: const Icon(Icons.folder_rounded,
+                    color: Color(0xFFF59E0B)),
+                title: Text(f.name),
+                onTap: () => Navigator.pop(context, f),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel')),
+        ],
+      ),
+    );
+
+    if (target == null) return;
+    try {
+      await DriveService.moveItem(fileId: item.id, newParentId: target.id);
+      _toast('✅ Moved to "${target.name}"');
+      _loadFiles();
+    } catch (e) {
+      _toast('Move failed: $e');
+    }
+  }
+
   void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -527,6 +662,22 @@ class _FolderScreenState extends State<FolderScreen> {
       behavior: SnackBarBehavior.floating,
       margin: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
+  }
+
+  void _toastWithShare(String msg, String filePath) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, maxLines: 2, overflow: TextOverflow.ellipsis),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      action: SnackBarAction(
+        label: 'Open / Share',
+        onPressed: () {
+          SharePlus.instance.share(ShareParams(files: [XFile(filePath)]));
+        },
+      ),
     ));
   }
 
@@ -548,22 +699,33 @@ class _FolderScreenState extends State<FolderScreen> {
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: _selectMode ? _buildSelectAppBar() : _buildNormalAppBar(),
         body: _uploading
-            ? const Center(
-                child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 16),
-                    Text('Uploading…',
-                        style: TextStyle(color: AppColors.textMid)),
-                  ]))
-            : RefreshIndicator(
-                onRefresh: _loadFiles,
-                child: _loading
-                    ? _buildShimmer()
-                    : _items.isEmpty
-                        ? _buildEmpty()
-                        : _buildList(),
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 16),
+                        Text(_uploadStatus,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppColors.textMid)),
+                      ]),
+                ))
+            : Column(
+                children: [
+                  if (!_loading && _items.isNotEmpty) _buildFilterBar(),
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: _loadFiles,
+                      child: _loading
+                          ? _buildShimmer()
+                          : _visibleItems.isEmpty
+                              ? _buildEmpty()
+                              : _buildList(),
+                    ),
+                  ),
+                ],
               ),
         floatingActionButton: _selectMode
             ? null
@@ -579,6 +741,7 @@ class _FolderScreenState extends State<FolderScreen> {
 
   // ── Normal AppBar ──────────────────────────────────────────────────────────
   AppBar _buildNormalAppBar() {
+    final visible = _visibleItems;
     return AppBar(
       backgroundColor: AppColors.navy,
       leading: const BackButton(color: Colors.white),
@@ -588,15 +751,75 @@ class _FolderScreenState extends State<FolderScreen> {
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
                 color: Colors.white)),
-        Text('${_items.length} item${_items.length != 1 ? "s" : ""}',
+        Text('${visible.length} item${visible.length != 1 ? "s" : ""}',
             style: const TextStyle(fontSize: 11, color: Colors.white60)),
       ]),
       actions: [
+        PopupMenuButton<_SortMode>(
+          icon: const Icon(Icons.sort_rounded, color: Colors.white),
+          tooltip: 'Sort',
+          onSelected: (m) => setState(() => _sortMode = m),
+          itemBuilder: (_) => [
+            CheckedPopupMenuItem(
+              value: _SortMode.name,
+              checked: _sortMode == _SortMode.name,
+              child: const Text('Name (A–Z)'),
+            ),
+            CheckedPopupMenuItem(
+              value: _SortMode.newest,
+              checked: _sortMode == _SortMode.newest,
+              child: const Text('Newest First'),
+            ),
+            CheckedPopupMenuItem(
+              value: _SortMode.largest,
+              checked: _sortMode == _SortMode.largest,
+              child: const Text('Largest First'),
+            ),
+          ],
+        ),
         IconButton(
           icon: const Icon(Icons.refresh_rounded, color: Colors.white),
           onPressed: _loadFiles,
         ),
       ],
+    );
+  }
+
+  Widget _buildFilterBar() {
+    const chips = [
+      (_FilterMode.all, 'All'),
+      (_FilterMode.folders, 'Folders'),
+      (_FilterMode.pdf, 'PDF'),
+      (_FilterMode.images, 'Images'),
+      (_FilterMode.docs, 'Docs'),
+    ];
+    return SizedBox(
+      height: 46,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        itemCount: chips.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (_, i) {
+          final mode = chips[i].$1;
+          final label = chips[i].$2;
+          final selected = _filterMode == mode;
+          return ChoiceChip(
+            label: Text(label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? Colors.white : context.textSecond,
+                )),
+            selected: selected,
+            selectedColor: AppColors.blue,
+            backgroundColor: context.cardBg,
+            side: BorderSide(
+                color: selected ? AppColors.blue : context.divider),
+            onSelected: (_) => setState(() => _filterMode = mode),
+          );
+        },
+      ),
     );
   }
 
@@ -636,11 +859,12 @@ class _FolderScreenState extends State<FolderScreen> {
 
   // ── List ───────────────────────────────────────────────────────────────────
   Widget _buildList() {
+    final visible = _visibleItems;
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: _items.length,
+      itemCount: visible.length,
       itemBuilder: (_, i) {
-        final item = _items[i];
+        final item = visible[i];
         final selected = _selected.contains(item.id);
         return _selectMode
             ? _SelectableTile(
@@ -1229,6 +1453,7 @@ class _OptionsSheet extends StatelessWidget {
   final VoidCallback onShare;
   final VoidCallback onDownload;
   final VoidCallback onRename;
+  final VoidCallback onMove;
   final VoidCallback onNewFolder;
   final VoidCallback onDelete;
   final bool isOrgMode;
@@ -1240,6 +1465,7 @@ class _OptionsSheet extends StatelessWidget {
     required this.onShare,
     required this.onDownload,
     required this.onRename,
+    required this.onMove,
     required this.onNewFolder,
     required this.onDelete,
     this.isOrgMode = false,
@@ -1285,6 +1511,12 @@ class _OptionsSheet extends StatelessWidget {
               label: 'Rename',
               color: AppColors.orange,
               onTap: onRename),
+        if (!isOrgMode || isAdmin)
+          _SheetTile(
+              icon: Icons.drive_file_move_rounded,
+              label: 'Move to folder',
+              color: AppColors.purple,
+              onTap: onMove),
         if (!isOrgMode || isAdmin)
           _SheetTile(
               icon: Icons.create_new_folder_rounded,
@@ -1375,7 +1607,7 @@ class _NotepadScreenState extends State<NotepadScreen> {
       if (mounted) {
         messenger.showSnackBar(
             const SnackBar(content: Text('✅ Note saved to Drive!')));
-        navigator.pop();
+        navigator.pop(true);
       }
     } catch (e) {
       if (mounted) setState(() => _saving = false);
