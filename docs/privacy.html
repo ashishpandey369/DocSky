@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Privacy Policy for DocSky (com.aicte.docvault), a document management application powered by Google Drive and Firebase, developed by Ashish Pandey.">
+  <title>Privacy Policy | DocSky</title>
+  <style>
+    @layer base, components;
+
+    @layer base {
+      :root {
+        color-scheme: light dark;
+
+        --brand-navy: #0d2137;
+        --brand-blue-light: #1a56db;
+        --brand-blue-dark: #60a5fa;
+        --brand-tint-light: #e8effd;
+        --brand-tint-dark: #172554;
+
+        --bg-page-light: #f5f7fa;
+        --bg-page-dark: #0a0f1a;
+        --bg-card-light: #ffffff;
+        --bg-card-dark: #111827;
+        --border-light: #dde3ec;
+        --border-dark: #1f2937;
+
+        --text-primary-light: #0d2137;
+        --text-primary-dark: #f3f4f6;
+        --text-secondary-light: #374151;
+        --text-secondary-dark: #cbd5e1;
+        --text-muted-light: #526071;
+        --text-muted-dark: #9ca3af;
+
+        --focus-ring-light: #1a56db;
+        --focus-ring-dark: #93c5fd;
+
+        --color-accent: var(--brand-blue-light);
+        --color-accent-tint: var(--brand-tint-light);
+        --color-bg-page: var(--bg-page-light);
+        --color-bg-card: var(--bg-card-light);
+        --color-border: var(--border-light);
+        --color-text: var(--text-primary-light);
+        --color-text-secondary: var(--text-secondary-light);
+        --color-text-muted: var(--text-muted-light);
+        --color-focus: var(--focus-ring-light);
+
+        --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        --radius-lg: 16px;
+        --radius-md: 12px;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --color-accent: var(--brand-blue-dark);
+          --color-accent-tint: var(--brand-tint-dark);
+          --color-bg-page: var(--bg-page-dark);
+          --color-bg-card: var(--bg-card-dark);
+          --color-border: var(--border-dark);
+          --color-text: var(--text-primary-dark);
+          --color-text-secondary: var(--text-secondary-dark);
+          --color-text-muted: var(--text-muted-dark);
+          --color-focus: var(--focus-ring-dark);
+        }
+      }
+
+      @supports (color: light-dark(white, black)) {
+        :root {
+          --color-accent: light-dark(var(--brand-blue-light), var(--brand-blue-dark));
+          --color-accent-tint: light-dark(var(--brand-tint-light), var(--brand-tint-dark));
+          --color-bg-page: light-dark(var(--bg-page-light), var(--bg-page-dark));
+          --color-bg-card: light-dark(var(--bg-card-light), var(--bg-card-dark));
+          --color-border: light-dark(var(--border-light), var(--border-dark));
+          --color-text: light-dark(var(--text-primary-light), var(--text-primary-dark));
+          --color-text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+          --color-text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+          --color-focus: light-dark(var(--focus-ring-light), var(--focus-ring-dark));
+        }
+      }
+
+      html {
+        font-family: var(--font-sans);
+        line-height: 1.65;
+        background-color: var(--color-bg-page);
+        color: var(--color-text);
+        scroll-behavior: smooth;
+        accent-color: var(--color-accent);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        overflow-wrap: break-word;
+      }
+
+      :where(a:any-link, button, summary):focus-visible {
+        outline: 3px solid var(--color-focus);
+        outline-offset: 3px;
+        border-radius: 4px;
+      }
+
+      a:any-link {
+        color: var(--color-accent);
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 3px;
+      }
+
+      h1, h2, h3 {
+        color: var(--color-text);
+        line-height: 1.25;
+        margin-block: 0;
+      }
+
+      p, ul, ol {
+        color: var(--color-text-secondary);
+        margin-block: 0;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.9em;
+        background-color: var(--color-accent-tint);
+        padding: 0.15em 0.4em;
+        border-radius: 6px;
+      }
+    }
+
+    @layer components {
+      .skip-link {
+        position: absolute;
+        inset-block-start: -100px;
+        inset-inline-start: 16px;
+        z-index: 100;
+        background-color: var(--brand-navy);
+        color: #ffffff;
+        padding: 0.65rem 1rem;
+        border-radius: 8px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .skip-link:focus {
+        inset-block-start: 16px;
+      }
+
+      .hero {
+        background: linear-gradient(135deg, #0d2137 0%, #1a56db 100%);
+        color: #ffffff;
+        padding-block: 3rem 2.75rem;
+        padding-inline: 1.25rem;
+      }
+
+      .hero-inner,
+      .layout {
+        max-inline-size: 860px;
+        margin-inline: auto;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        background-color: rgb(255 255 255 / 0.14);
+        border: 1px solid rgb(255 255 255 / 0.28);
+        color: #ffffff;
+        padding: 0.3rem 0.85rem;
+        border-radius: 999px;
+        font-size: 0.85rem;
+        font-weight: 600;
+        margin-block-end: 1rem;
+      }
+
+      .hero h1 {
+        color: #ffffff;
+        font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+
+      .hero-subtitle {
+        color: rgb(255 255 255 / 0.88);
+        margin-block-start: 0.65rem;
+        font-size: 1.05rem;
+      }
+
+      .hero-meta {
+        margin-block-start: 1.25rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1.5rem;
+        font-size: 0.9rem;
+        color: rgb(255 255 255 / 0.85);
+      }
+
+      .layout {
+        padding-block: 2rem 3.5rem;
+        padding-inline: 1.25rem;
+        display: grid;
+        gap: 1.5rem;
+      }
+
+      .card {
+        background-color: var(--color-bg-card);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        padding: clamp(1.25rem, 2.5vw, 2rem);
+        display: grid;
+        gap: 0.9rem;
+      }
+
+      .card h2 {
+        font-size: 1.25rem;
+        font-weight: 700;
+        scroll-margin-block-start: 1.5rem;
+      }
+
+      .card h3 {
+        font-size: 1.02rem;
+        font-weight: 650;
+        margin-block-start: 0.35rem;
+      }
+
+      .card ul,
+      .card ol {
+        padding-inline-start: 1.35rem;
+        display: grid;
+        gap: 0.5rem;
+      }
+
+      .toc-list {
+        list-style: none;
+        padding-inline-start: 0;
+        margin-block: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 0.45rem 1rem;
+      }
+
+      .toc-list a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 32px;
+        font-size: 0.95rem;
+        font-weight: 500;
+      }
+
+      .callout {
+        background-color: var(--color-accent-tint);
+        border-inline-start: 4px solid var(--color-accent);
+        border-radius: var(--radius-md);
+        padding: 1rem 1.15rem;
+      }
+
+      .callout p {
+        color: var(--color-text);
+      }
+
+      .contact-grid {
+        display: grid;
+        gap: 0.65rem;
+        list-style: none;
+        padding-inline-start: 0;
+      }
+
+      .contact-grid a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 28px;
+      }
+
+      .site-footer {
+        max-inline-size: 860px;
+        margin-inline: auto;
+        padding-block: 0 2.5rem;
+        padding-inline: 1.25rem;
+        text-align: center;
+        font-size: 0.9rem;
+        color: var(--color-text-muted);
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="badge">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
+        </svg>
+        <span>DocSky · Official Privacy Policy</span>
+      </div>
+      <h1 id="policy-title" tabindex="-1">Privacy Policy for DocSky</h1>
+      <p class="hero-subtitle">
+        How DocSky collects, uses, stores, and protects your information when using Google Sign-In, Google Drive, and Firebase services.
+      </p>
+      <div class="hero-meta">
+        <span><strong>Developer:</strong> Ashish Pandey</span>
+        <span><strong>Package ID:</strong> com.aicte.docvault</span>
+        <span><strong>Effective Date:</strong> December 24, 2026</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="layout">
+    <nav aria-label="Policy sections" class="card">
+      <h2>Contents</h2>
+      <ul class="toc-list">
+        <li><a href="#overview">1. Overview</a></li>
+        <li><a href="#data-collected">2. Information We Collect</a></li>
+        <li><a href="#google-drive-limited-use">3. Google Drive &amp; Limited Use</a></li>
+        <li><a href="#storage-and-security">4. Data Storage &amp; Security</a></li>
+        <li><a href="#data-sharing">5. Data Sharing &amp; Third Parties</a></li>
+        <li><a href="#retention-deletion">6. Data Retention &amp; Deletion</a></li>
+        <li><a href="#childrens-privacy">7. Children's Privacy</a></li>
+        <li><a href="#changes">8. Changes to This Policy</a></li>
+        <li><a href="#contact">9. Contact Information</a></li>
+      </ul>
+    </nav>
+
+    <section class="card" aria-labelledby="overview">
+      <h2 id="overview">1. Overview</h2>
+      <p>
+        This Privacy Policy explains how <strong>Ashish Pandey</strong> ("Developer", "we", "us") handles your information in the
+        <strong>DocSky</strong> mobile application (Android package <code>com.aicte.docvault</code>).
+      </p>
+      <p>
+        DocSky is a document management app built to help individuals, students, institutions, and teams organize documents in
+        Personal, Official, and Organisation workspaces backed by your own Google Drive account and Firebase Cloud Firestore.
+      </p>
+    </section>
+
+    <section class="card" aria-labelledby="data-collected">
+      <h2 id="data-collected">2. Information We Collect &amp; Process</h2>
+
+      <h3>a. Google Account Information</h3>
+      <p>When you sign in with Google Sign-In, DocSky requests access to your basic Google profile and email address (OAuth scopes <code>email</code> and <code>profile</code>):</p>
+      <ul>
+        <li><strong>Name and email address:</strong> Used to identify your active Personal or Official session, manage workspace ownership, and associate organisation membership.</li>
+        <li><strong>Profile photo URL:</strong> Displayed inside the app interface for your signed-in account.</li>
+      </ul>
+
+      <h3>b. Google Drive Files &amp; Folders</h3>
+      <p>DocSky requests the <code>https://www.googleapis.com/auth/drive</code> scope so you can:</p>
+      <ul>
+        <li>Create predefined or custom folder structures in your Google Drive.</li>
+        <li>Upload, view, search, rename, download, zip, share links for, and move files to or restore files from Trash.</li>
+        <li>Manage notes and documents inside your Personal, Official, or shared Organisation Google Drive folders.</li>
+      </ul>
+
+      <h3>c. Organisation Workspace Data (Firebase Cloud Firestore)</h3>
+      <p>If you create or join an Organisation workspace in DocSky, the following metadata is stored in Google Cloud Firestore:</p>
+      <ul>
+        <li>Organisation name, ID, type (College, Software Company, Hardware Company, or Custom), creation timestamp, and linked Google Drive folder ID.</li>
+        <li>Salted SHA-256 hash of the organisation access password (plaintext passwords are never stored).</li>
+        <li>Member and join-request details: display name, email address, role (admin or member), and join/request timestamp.</li>
+      </ul>
+
+      <h3>d. On-Device Local Storage</h3>
+      <p>
+        DocSky stores your signed-in account preferences, dark/light theme preference, personal workspace folder references, and active organisation session locally on your device using Android SharedPreferences. Temporary downloaded or zipped files may be stored in your device's app cache directory during viewing or export.
+      </p>
+    </section>
+
+    <section class="card" aria-labelledby="google-drive-limited-use">
+      <h2 id="google-drive-limited-use">3. Google Drive API &amp; Google Limited Use Disclosure</h2>
+      <div class="callout">
+        <p>
+          DocSky's use and transfer to any other app of information received from Google APIs adheres to the
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer">Google API Services User Data Policy</a>,
+          including the <strong>Limited Use requirements</strong>.
+        </p>
+      </div>
+      <ul>
+        <li>Your Google Drive files remain stored in your Google Drive account (or your Organisation's shared Google Drive folder) — DocSky does <strong>not</strong> copy or host your documents on any private developer server.</li>
+        <li>Google user data and Drive contents are used solely to provide and operate the user-facing document management features inside DocSky.</li>
+        <li>We do <strong>not</strong> use Google user data for advertising, marketing, profiling, data brokering, or training generalized AI/ML models.</li>
+        <li>Human access to your Google Drive data does not occur; all Drive operations are executed directly by the app on your device using your authorized OAuth token.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="storage-and-security">
+      <h2 id="storage-and-security">4. Data Storage &amp; Security</h2>
+      <ul>
+        <li>All communications with Google Sign-In, Google Drive API, and Firebase Cloud Firestore use encrypted HTTPS/TLS connections.</li>
+        <li>Organisation join passwords are protected using a per-organisation random cryptographic salt and SHA-256 hashing before storage in Firestore.</li>
+        <li>DocSky does not contain third-party advertising SDKs or hidden behavioral analytics trackers.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="data-sharing">
+      <h2 id="data-sharing">5. Data Sharing &amp; Third-Party Services</h2>
+      <p>We do <strong>not</strong> sell, rent, or trade your personal information. Data is processed only by the core infrastructure providers needed for DocSky to function:</p>
+      <ul>
+        <li><strong>Google LLC (Google Sign-In &amp; Google Drive API):</strong> For authentication and cloud document storage.</li>
+        <li><strong>Google Firebase (Cloud Firestore):</strong> For Organisation workspace coordination and admin approval workflows.</li>
+        <li><strong>User-initiated sharing:</strong> Files or Drive links are shared only when you explicitly choose to share them using the app's share feature or within an Organisation workspace you join.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="retention-deletion">
+      <h2 id="retention-deletion">6. Data Retention, Access &amp; Deletion</h2>
+      <ul>
+        <li><strong>Sign out / local data:</strong> You can sign out at any time inside DocSky to clear locally cached session details, or uninstall the app to remove all local app storage and cache.</li>
+        <li><strong>Revoke Google access:</strong> You can revoke DocSky's access to your Google Account and Google Drive at any time via <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">Google Account Permissions</a>.</li>
+        <li><strong>Delete Drive files:</strong> You retain full control over your files and can delete them directly in DocSky or at <a href="https://drive.google.com" rel="noopener noreferrer">Google Drive</a>.</li>
+        <li><strong>Request Firestore / Organisation data deletion:</strong> To request deletion of your email, name, or organisation records stored in Firebase Cloud Firestore, email <a href="mailto:arindia.in@gmail.com">arindia.in@gmail.com</a> with the subject <code>DocSky Data Deletion Request</code> and your registered email address or Organisation ID. Requests are processed promptly.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="childrens-privacy">
+      <h2 id="childrens-privacy">7. Children's Privacy</h2>
+      <p>
+        DocSky is intended for general productivity, educational institutions, and professional document organization, and is not directed to children under 13 years of age (or the applicable age of digital consent in your jurisdiction). We do not knowingly collect personal information from children under 13. If you believe a child has provided personal data through the app, please contact us so we can remove it.
+      </p>
+    </section>
+
+    <section class="card" aria-labelledby="changes">
+      <h2 id="changes">8. Changes to This Privacy Policy</h2>
+      <p>
+        We may update this Privacy Policy from time to time to reflect app updates or legal requirements. Any updates will be published on this page with a revised effective date.
+      </p>
+    </section>
+
+    <section class="card" aria-labelledby="contact">
+      <h2 id="contact">9. Contact Information</h2>
+      <p>If you have any questions, privacy concerns, or data deletion requests regarding DocSky, please contact the developer:</p>
+      <ul class="contact-grid">
+        <li><strong>Developer Name:</strong> Ashish Pandey</li>
+        <li><strong>Application:</strong> DocSky (<code>com.aicte.docvault</code>)</li>
+        <li><strong>Email:</strong> <a href="mailto:arindia.in@gmail.com">arindia.in@gmail.com</a></li>
+        <li><strong>Phone:</strong> <a href="tel:+918667298507">+91 8667298507</a></li>
+        <li><strong>Website:</strong> <a href="https://qlearni.site" rel="noopener noreferrer">https://qlearni.site</a></li>
+        <li><strong>Source Repository:</strong> <a href="https://github.com/ashishpandey369/DocSky" rel="noopener noreferrer">github.com/ashishpandey369/DocSky</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Ashish Pandey · DocSky Document Management</p>
+  </footer>
+</body>
+</html>

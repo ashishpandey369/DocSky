@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="DocSky — Document Management App powered by Google Drive, developed by Ashish Pandey.">
+  <title>DocSky | Document Management</title>
+  <style>
+    @layer base, components;
+
+    @layer base {
+      :root {
+        color-scheme: light dark;
+        --color-accent: #1a56db;
+        --color-bg: #f5f7fa;
+        --color-card: #ffffff;
+        --color-border: #dde3ec;
+        --color-text: #0d2137;
+        --color-muted: #4b5563;
+        --color-focus: #1a56db;
+        --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --color-accent: #60a5fa;
+          --color-bg: #0a0f1a;
+          --color-card: #111827;
+          --color-border: #1f2937;
+          --color-text: #f3f4f6;
+          --color-muted: #cbd5e1;
+          --color-focus: #93c5fd;
+        }
+      }
+
+      @supports (color: light-dark(white, black)) {
+        :root {
+          --color-accent: light-dark(#1a56db, #60a5fa);
+          --color-bg: light-dark(#f5f7fa, #0a0f1a);
+          --color-card: light-dark(#ffffff, #111827);
+          --color-border: light-dark(#dde3ec, #1f2937);
+          --color-text: light-dark(#0d2137, #f3f4f6);
+          --color-muted: light-dark(#4b5563, #cbd5e1);
+          --color-focus: light-dark(#1a56db, #93c5fd);
+        }
+      }
+
+      html {
+        font-family: var(--font-sans);
+        line-height: 1.6;
+        background-color: var(--color-bg);
+        color: var(--color-text);
+      }
+
+      body {
+        margin: 0;
+        min-block-size: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+      }
+
+      :where(a:any-link):focus-visible {
+        outline: 3px solid var(--color-focus);
+        outline-offset: 3px;
+        border-radius: 6px;
+      }
+    }
+
+    @layer components {
+      .card {
+        max-inline-size: 560px;
+        inline-size: 100%;
+        background-color: var(--color-card);
+        border: 1px solid var(--color-border);
+        border-radius: 18px;
+        padding: 2rem;
+        display: grid;
+        gap: 1rem;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.85rem;
+        font-weight: 800;
+      }
+
+      p {
+        margin: 0;
+        color: var(--color-muted);
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-block-start: 0.5rem;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-block-size: 44px;
+        padding: 0.65rem 1.2rem;
+        border-radius: 10px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .btn-primary {
+        background-color: #1a56db;
+        color: #ffffff;
+      }
+
+      .btn-secondary {
+        border: 1px solid var(--color-border);
+        color: var(--color-text);
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>DocSky</h1>
+    <p>
+      Document Management App powered by Google Drive and Firebase, developed by <strong>Ashish Pandey</strong>.
+    </p>
+    <nav class="actions" aria-label="DocSky links">
+      <a class="btn btn-primary" href="privacy.html">Read Privacy Policy</a>
+      <a class="btn btn-secondary" href="mailto:arindia.in@gmail.com">Contact Support</a>
+    </nav>
+  </main>
+</body>
+</html>
