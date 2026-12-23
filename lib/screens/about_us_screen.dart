@@ -5,24 +5,10 @@ import '../theme/app_theme.dart';
 class AboutUsScreen extends StatelessWidget {
   const AboutUsScreen({super.key});
 
-  Future<void> _openWhatsApp() async {
-    const phone   = '918667298507';
-    const message = 'Hey, I would like to connect!';
-    final url = Uri.parse(
-        'https://wa.me/$phone?text=${Uri.encodeComponent(message)}');
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    }
-  }
-
-  Future<void> _openInstagram() async {
-    const username  = 'ashishpandey7';
-    final appUri    = Uri.parse('instagram://user?username=$username');
-    final webUri    = Uri.parse('https://instagram.com/$username');
-    if (await canLaunchUrl(appUri)) {
-      await launchUrl(appUri, mode: LaunchMode.externalApplication);
-    } else {
-      await launchUrl(webUri, mode: LaunchMode.externalApplication);
+  Future<void> _openLinkedIn() async {
+    final uri = Uri.parse('https://www.linkedin.com/in/ashishpandey-369-g/');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
   }
 
@@ -325,19 +311,12 @@ class AboutUsScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         _SocialButton(
-                          icon:  Icons.chat_rounded,
-                          label: 'WhatsApp',
-                          color: const Color(0xFF25D366),
-                          onTap: _openWhatsApp,
+                          icon:  Icons.work_outline_rounded,
+                          label: 'LinkedIn',
+                          color: const Color(0xFF0A66C2),
+                          onTap: _openLinkedIn,
                         ),
-                        const SizedBox(width: 16),
-                        _SocialButton(
-                          icon:  Icons.camera_alt_rounded,
-                          label: 'Instagram',
-                          color: const Color(0xFFE1306C),
-                          onTap: _openInstagram,
-                        ),
-                        const SizedBox(width: 16),
+                        const SizedBox(width: 24),
                         _SocialButton(
                           icon:  Icons.language_rounded,
                           label: 'Website',
