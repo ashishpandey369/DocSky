@@ -163,7 +163,7 @@ class AppDrawer extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Text(
-              'App Version: 3.6.9',
+              'App Version: 3.7.0',
               style: TextStyle(fontSize: 12, color: AppColors.textLight),
             ),
           ),

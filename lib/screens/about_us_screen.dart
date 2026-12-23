@@ -111,7 +111,7 @@ class AboutUsScreen extends StatelessWidget {
                     border: Border.all(
                         color: Colors.white.withValues(alpha: 0.3)),
                   ),
-                  child: const Text('Version 3.6.9',
+                  child: const Text('Version 3.7.0',
                       style: TextStyle(
                           color: Colors.white,
                           fontSize: 12,

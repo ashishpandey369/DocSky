@@ -266,8 +266,8 @@ aicte_fresh/
 
 ---
 ## Current Version Info
-- **Version Name**: 3.6.9
-- **Version Code**: 214
+- **Version Name**: 3.7.0
+- **Version Code**: 215
 - **Package Name**: com.aicte.docvault
 - **Firebase Project**: aicte-docvault
 
